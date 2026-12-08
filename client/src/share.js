@@ -2,7 +2,7 @@
 export const MAX_PLANETS = 40;
 const STAR_KEYS = ['sun', 'red', 'blue'];
 const MODES = ['fixed', 'gravity'];
-export const TEXTURE_COUNT = 14;
+export const TEXTURE_COUNT = 16; // 0-14 texturas de planeta, 15 = satélite artificial
 
 const num = (v, min, max, fallback = 0) => {
   const n = Number(v);
@@ -36,7 +36,7 @@ export function decodeState(code) {
     const star = STAR_KEYS.includes(data.s) ? data.s : 'sun';
     const planets = data.p.slice(0, MAX_PLANETS).map((row) => {
       if (!Array.isArray(row) || row.length < 7) throw new Error('fila inválida');
-      const base = { tex: Math.round(num(row[0], 0, TEXTURE_COUNT - 1)), radius: num(row[1], 0.3, 4, 1), spin: num(row[2], -5, 5, 1) };
+      const base = { tex: Math.round(num(row[0], 0, TEXTURE_COUNT - 1)), radius: num(row[1], 0.05, 4, 1), spin: num(row[2], -5, 5, 1) };
       return mode === 'gravity'
         ? { ...base, x: num(row[3], -400, 400), y: num(row[4], -400, 400), vx: num(row[5], -100, 100), vy: num(row[6], -100, 100) }
         : { ...base, a: num(row[3], 1, 400, 20), b: num(row[4], 1, 400, 20), angle: num(row[5], -1e3, 1e3), speed: num(row[6], -10, 10, 0.3) };

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert';
-import { createWorld, circularVelocity, step, totalEnergy, massFromRadius, radiusFromMass, predictPath } from '../client/src/physics.js';
+import { createWorld, circularVelocity, orbitSpeed, step, totalEnergy, massFromRadius, radiusFromMass, predictPath, SATELLITE_MASS } from '../client/src/physics.js';
 
 const body = (world, x, y, radius = 1, extra = {}) => {
   const b = { x, y, radius, m: massFromRadius(radius), vx: 0, vy: 0, ...extra };
@@ -61,4 +61,21 @@ test('predictPath devuelve una trayectoria que empieza en el punto de lanzamient
   assert.deepStrictEqual(path[0], [25, 0]);
   assert.ok(path.length > 50);
   for (const [x, y] of path) assert.ok(Math.abs(Math.hypot(x, y) - 25) < 1);
+});
+
+test('un satélite colocado junto a un planeta queda ligado a él durante muchas órbitas', () => {
+  const w = createWorld();
+  const earth = body(w, 24, 0, 1, circularVelocity(w, 24, 0));
+  const d = 1.7;
+  const speed = orbitSpeed(w, earth.m, d);
+  // misma construcción que el sandbox: velocidad del planeta + circular relativa a él
+  const sat = body(w, 24 + d, 0, 0.35, { hitRadius: 0.05, m: SATELLITE_MASS, vx: earth.vx, vy: earth.vy + speed });
+  let maxD = 0;
+  let events = [];
+  for (let i = 0; i < 30000 && !events.length; i++) {
+    events = step(w, 1 / 180);
+    maxD = Math.max(maxD, Math.hypot(sat.x - earth.x, sat.y - earth.y));
+  }
+  assert.deepStrictEqual(events, [], 'no debe fusionarse ni escapar');
+  assert.ok(maxD < 3.2, `distancia máxima ${maxD.toFixed(2)}`);
 });

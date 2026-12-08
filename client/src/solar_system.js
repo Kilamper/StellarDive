@@ -4,7 +4,7 @@ import { createStage, createTextureLoader, createGlow, createAtmosphere, onDoubl
 import { showLoadingScreen } from './loading_screen.js';
 import { solar_system_textures as TEX } from './textures.js';
 import { SUN, PLANETS, COMET, ASTEROID_BELT, KUIPER_BELT, REAL_AU, solveKepler, orbitPosition, orbitPoints, realScale } from './planets_data.js';
-import { proceduralTexture, disposeProceduralTextures } from './procedural.js';
+import { proceduralTexture, disposeProceduralTextures, makeRingTexture } from './procedural.js';
 import { makeOccUniform, OCC_GLSL, patchPhongOcclusion, updateOccluders } from './eclipse.js';
 import { startAmbient, stopAmbient, blip } from './audio.js';
 import { t } from './i18n.js';
@@ -250,35 +250,6 @@ export function mount(container, { restore } = {}) {
     const ring = new THREE.Mesh(geo, mat);
     ring.rotation.x = -Math.PI / 2;
     return ring;
-  }
-
-  // Anillos procedurales: bandas con la división de Cassini
-  function makeRingTexture() {
-    const c = document.createElement('canvas');
-    c.width = 1024;
-    c.height = 4;
-    const ctx = c.getContext('2d');
-    const img = ctx.createImageData(1024, 4);
-    for (let x = 0; x < 1024; x++) {
-      const tt = x / 1023;
-      let a = 0.35 + 0.35 * Math.sin(tt * 90) * Math.sin(tt * 37 + 1) + 0.2 * Math.sin(tt * 250);
-      a *= Math.min(1, tt * 14) * Math.min(1, (1 - tt) * 10);
-      if (tt > 0.58 && tt < 0.64) a *= 0.08;
-      if (tt < 0.12) a *= 0.3;
-      a = Math.max(0, Math.min(1, a));
-      const shade = 190 + 50 * Math.sin(tt * 60);
-      for (let y = 0; y < 4; y++) {
-        const i = (y * 1024 + x) * 4;
-        img.data[i] = shade;
-        img.data[i + 1] = shade * 0.92;
-        img.data[i + 2] = shade * 0.78;
-        img.data[i + 3] = a * 255;
-      }
-    }
-    ctx.putImageData(img, 0, 0);
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
   }
 
   // Oclusores: la Luna sobre la Tierra, lunas de Júpiter sobre Júpiter, y cada planeta sobre sus lunas

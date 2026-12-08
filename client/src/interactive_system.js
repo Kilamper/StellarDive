@@ -3,8 +3,8 @@ import { GUI } from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { createStage, createTextureLoader, createGlow } from './common.js';
 import { showLoadingScreen } from './loading_screen.js';
 import { interactive_system_textures as TEX } from './textures.js';
-import { proceduralTexture, disposeProceduralTextures } from './procedural.js';
-import { STARS, createWorld, circularVelocity, step, predictPath, massFromRadius, radiusFromMass } from './physics.js';
+import { proceduralTexture, disposeProceduralTextures, makeRingTexture } from './procedural.js';
+import { STARS, SATELLITE_MASS, createWorld, circularVelocity, orbitSpeed, step, predictPath, massFromRadius } from './physics.js';
 import { encodeState, decodeState, MAX_PLANETS } from './share.js';
 import { startAmbient, stopAmbient, blip, boom } from './audio.js';
 import { t } from './i18n.js';
@@ -15,8 +15,27 @@ const MAX_ORBIT = 140;
 const TRAIL_LEN = 220;
 const SAVE_KEY = 'stellardive.saved';
 const HOME = [0, 0, 70];
-const PROC_KEYS = ['lava', 'ice', 'desert', 'toxic', 'gas'];
+const PROC_KEYS = ['lava', 'ice', 'desert', 'toxic', 'gas', 'pluto'];
 const TEX_NAMES = ['earth', 'mars', 'jupiter', 'mercury', 'venus', 'moon', 'neptune', 'uranus', 'saturn', ...PROC_KEYS];
+const RANDOM_TEX_COUNT = 14; // los aleatorios no incluyen Plutón ni el satélite
+const SAT = 15; // índice de textura reservado al satélite artificial
+const SAT_RADIUS = 0.35;
+
+// Catálogo del menú izquierdo: tex = índice en TEX_NAMES
+const CATALOG = [
+  { key: 'random', name: 'inter.bodies.random' },
+  { key: 'mercury', name: 'body.mercury', tex: 3, radius: 0.5, spin: 0.4 },
+  { key: 'venus', name: 'body.venus', tex: 4, radius: 0.75, spin: 0.2 },
+  { key: 'earth', name: 'body.earth', tex: 0, radius: 1, spin: 1.2 },
+  { key: 'moon', name: 'body.moon', tex: 5, radius: 0.27, spin: 0.3 },
+  { key: 'mars', name: 'body.mars', tex: 1, radius: 0.8, spin: 1.1 },
+  { key: 'jupiter', name: 'body.jupiter', tex: 2, radius: 2.5, spin: 2.4 },
+  { key: 'saturn', name: 'body.saturn', tex: 8, radius: 2, spin: 2.2 },
+  { key: 'uranus', name: 'body.uranus', tex: 7, radius: 1.5, spin: 1.4 },
+  { key: 'neptune', name: 'body.neptune', tex: 6, radius: 1.6, spin: 1.5 },
+  { key: 'pluto', name: 'body.pluto', tex: 14, radius: 0.32, spin: 0.2 },
+  { key: 'satellite', name: 'inter.bodies.satellite', tex: SAT, radius: SAT_RADIUS, spin: 1.5 },
+];
 const rand = (min, max) => Math.random() * (max - min) + min;
 
 export function mount(container, { params, restore } = {}) {
@@ -29,7 +48,7 @@ export function mount(container, { params, restore } = {}) {
   canvas.setAttribute('aria-label', t('inter.aria'));
   if (settings.contrast) scene.background = new THREE.Color(0x000000);
 
-  const state = { mode: 'fixed', star: 'sun', speed: 1, trails: true, bloom: true, paused: false, launch: false };
+  const state = { mode: 'fixed', star: 'sun', speed: 1, trails: true, bloom: true, paused: false, launch: false, pick: 'random' };
 
   /* ---------- Estrella ---------- */
   const sunTexture = load(TEX.sun);
@@ -65,6 +84,58 @@ export function mount(container, { params, restore } = {}) {
   const sphereGeo = new THREE.SphereGeometry(1, profile.seg(40), profile.seg(28));
   const realTextures = TEX_NAMES.slice(0, 9).map((_, i) => load(TEX.planets[i]));
   const getTexture = (i) => (i < 9 ? realTextures[i] : proceduralTexture(PROC_KEYS[i - 9]));
+  // Anillos de Saturno (geometría y material compartidos por todos los planetas con textura de Saturno)
+  const ringGeo = new THREE.RingGeometry(1.35, 2.4, 96, 1);
+  {
+    const pos = ringGeo.attributes.position;
+    const uv = ringGeo.attributes.uv;
+    const v = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i);
+      uv.setXY(i, (v.length() - 1.35) / (2.4 - 1.35), 0.5);
+    }
+  }
+  const ringMat = new THREE.MeshBasicMaterial({ map: makeRingTexture(), side: THREE.DoubleSide, transparent: true, depthWrite: false });
+  function syncRings(p) {
+    if (p.kind !== 'planet') return;
+    if (p.tex === 8 && !p.rings) {
+      p.rings = new THREE.Mesh(ringGeo, ringMat);
+      p.rings.rotation.x = -Math.PI / 2 + 0.45;
+      p.mesh.add(p.rings);
+    } else if (p.tex !== 8 && p.rings) {
+      p.mesh.remove(p.rings);
+      p.rings = null;
+    }
+  }
+
+  // Satélite artificial: cuerpo dorado, paneles solares y antena (geometrías compartidas)
+  const satGeos = {
+    body: new THREE.BoxGeometry(0.6, 0.5, 0.5),
+    panel: new THREE.BoxGeometry(1.1, 0.04, 0.5),
+    dish: new THREE.ConeGeometry(0.22, 0.2, 16),
+    hit: new THREE.SphereGeometry(1.6, 8, 6),
+  };
+  const satMats = {
+    body: new THREE.MeshPhongMaterial({ color: 0xd8b24a, shininess: 70 }),
+    panel: new THREE.MeshPhongMaterial({ color: 0x2b5cc9, shininess: 90, emissive: 0x0a1a44 }),
+    dish: new THREE.MeshPhongMaterial({ color: 0xdddddd, shininess: 40 }),
+    hit: new THREE.MeshBasicMaterial({ visible: false }),
+  };
+  function createSatelliteMesh() {
+    const g = new THREE.Group();
+    g.add(new THREE.Mesh(satGeos.body, satMats.body));
+    for (const sx of [-1, 1]) {
+      const panel = new THREE.Mesh(satGeos.panel, satMats.panel);
+      panel.position.x = sx * 0.95;
+      g.add(panel);
+    }
+    const dish = new THREE.Mesh(satGeos.dish, satMats.dish);
+    dish.position.y = 0.35;
+    g.add(dish);
+    g.add(new THREE.Mesh(satGeos.hit, satMats.hit));
+    return g;
+  }
+
   const orbitMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: settings.contrast ? 0.8 : 0.3 });
   const trailColor = new THREE.Color();
 
@@ -101,11 +172,15 @@ export function mount(container, { params, restore } = {}) {
 
   // Un planeta mantiene a la vez los parámetros de órbita fija y los de gravedad.
   function makePlanet({ tex, radius, spin, a, b, angle, speed, x, y, vx, vy }) {
-    const mesh = new THREE.Mesh(sphereGeo, new THREE.MeshPhongMaterial({ map: getTexture(tex), shininess: 5 }));
+    const kind = tex === SAT ? 'satellite' : 'planet';
+    const mesh = kind === 'satellite' ? createSatelliteMesh() : new THREE.Mesh(sphereGeo, new THREE.MeshPhongMaterial({ map: getTexture(tex), shininess: 5 }));
     mesh.scale.setScalar(0.001);
     scene.add(mesh);
-    const p = { tex, radius, spin, a, b, angle, speed, x, y, vx, vy, m: massFromRadius(radius), mesh, orbit: null, trail: null, born: 0, trailT: 0 };
+    const p = { kind, tex, radius, spin, a, b, angle, speed, x, y, vx, vy, m: kind === 'satellite' ? SATELLITE_MASS : massFromRadius(radius), mesh, rings: null, orbit: null, trail: null, born: 0, trailT: 0 };
+    if (kind === 'satellite') p.hitRadius = 0.05;
     mesh.userData.planet = p;
+    mesh.traverse((o) => (o.userData.planet = p));
+    syncRings(p);
     buildOrbit(p);
     buildTrail(p);
     planets.push(p);
@@ -120,13 +195,17 @@ export function mount(container, { params, restore } = {}) {
     planets.splice(i, 1);
     const w = world.bodies.indexOf(p);
     if (w >= 0) world.bodies.splice(w, 1);
+    disposeObjects(p);
+    if (selected === p) select(null);
+    updateCount();
+  }
+
+  function disposeObjects(p) {
     scene.remove(p.mesh, p.orbit, p.trail);
-    p.mesh.material.dispose();
+    if (p.kind !== 'satellite') p.mesh.material.dispose(); // el satélite usa materiales compartidos
     p.orbit.geometry.dispose();
     p.trail.geometry.dispose();
     p.trail.material.dispose();
-    if (selected === p) select(null);
-    updateCount();
   }
 
   function clearAll() {
@@ -141,8 +220,15 @@ export function mount(container, { params, restore } = {}) {
   const tmp = { x: 0, y: 0 };
   function addPlanetAt(px, py, overrides = {}) {
     if (planets.length >= MAX_PLANETS) removePlanet(planets[0]);
+    const isSat = overrides.tex === SAT;
+    if (isSat && state.mode !== 'gravity') {
+      guiState.mode = 'gravity'; // los satélites solo tienen sentido con gravedad real
+      setMode('gravity');
+      modeCtrl?.updateDisplay();
+      toast(t('inter.satGravity'));
+    }
     const radius = overrides.radius ?? rand(0.6, 2.4);
-    const minA = world.starRadius + radius + 3;
+    const minA = world.starRadius + radius + (isSat ? 1.5 : 3);
     let a, b, angle;
     if (state.mode === 'fixed') {
       const k = rand(0.6, 1);
@@ -170,7 +256,7 @@ export function mount(container, { params, restore } = {}) {
     const sign = Math.random() < 0.15 ? -1 : 1;
     const speed = overrides.speed ?? sign * 0.9 * Math.pow(12 / a, 1.2);
     const p = makePlanet({
-      tex: overrides.tex ?? Math.floor(Math.random() * TEX_NAMES.length),
+      tex: overrides.tex ?? Math.floor(Math.random() * RANDOM_TEX_COUNT),
       radius,
       spin: overrides.spin ?? rand(0.3, 2.2),
       a, b, angle, speed,
@@ -181,14 +267,56 @@ export function mount(container, { params, restore } = {}) {
     if (state.mode === 'gravity') {
       p.x = px;
       p.y = py;
-      const v = overrides.vx !== undefined ? { vx: overrides.vx, vy: overrides.vy } : circularVelocity(world, p.x, p.y, sign);
-      const jitter = overrides.vx !== undefined ? 1 : rand(0.88, 1.04);
+      const explicit = overrides.vx !== undefined;
+      let v = explicit ? { vx: overrides.vx, vy: overrides.vy } : circularVelocity(world, p.x, p.y, sign);
+      let jitter = explicit ? 1 : rand(0.88, 1.04);
+      if (isSat && !explicit) {
+        // Un satélite colocado cerca de un planeta lo orbita; si no, orbita la estrella
+        const host = nearestHost(p);
+        if (host) {
+          const dx = p.x - host.x;
+          const dy = p.y - host.y;
+          // Se ajusta a una órbita estable (dentro de la esfera de Hill) en la dirección del clic
+          const len = Math.hypot(dx, dy) || 1;
+          const d = host.radius * 1.5 + 0.2;
+          p.x = host.x + (dx / len) * d;
+          p.y = host.y + (dy / len) * d;
+          const dir = host.x * host.vy - host.y * host.vx < 0 ? -1 : 1;
+          const speed = orbitSpeed(world, host.m, d);
+          const ux = (p.x - host.x) / d;
+          const uy = (p.y - host.y) / d;
+          v = { vx: host.vx - uy * speed * dir, vy: host.vy + ux * speed * dir };
+          jitter = 1;
+        }
+      }
       p.vx = v.vx * jitter;
       p.vy = v.vy * jitter;
     }
     blip(480 + Math.random() * 300);
     announce(t('inter.created', { n: planets.length }));
     return p;
+  }
+
+  // Planeta más cercano (en gravedad) dentro del alcance de captura de un satélite
+  function nearestHost(sat) {
+    let best = null;
+    let bestD = Infinity;
+    for (const q of planets) {
+      if (q === sat || q.kind !== 'planet') continue;
+      const d = Math.hypot(sat.x - q.x, sat.y - q.y);
+      if (d < q.radius * 4 + 1.5 && d < bestD) {
+        best = q;
+        bestD = d;
+      }
+    }
+    return best;
+  }
+
+  /* ---------- Cuerpo seleccionado en el menú ---------- */
+  function placeSelected(px, py, extra = {}) {
+    const entry = CATALOG.find((c) => c.key === state.pick) ?? CATALOG[0];
+    if (entry.key === 'random') return addPlanetAt(px, py, extra);
+    return addPlanetAt(px, py, { tex: entry.tex, radius: entry.radius, spin: entry.spin, ...extra });
   }
 
   /* ---------- Cambio de modo (órbitas fijas ↔ gravedad) ---------- */
@@ -205,7 +333,7 @@ export function mount(container, { params, restore } = {}) {
         const v = circularVelocity(world, p.x, p.y, dir);
         p.vx = v.vx;
         p.vy = v.vy;
-        p.m = massFromRadius(p.radius);
+        p.m = p.kind === 'satellite' ? SATELLITE_MASS : massFromRadius(p.radius);
         p.trailCount = 0;
         p.trail.geometry.setDrawRange(0, 0);
         world.bodies.push(p);
@@ -251,13 +379,17 @@ export function mount(container, { params, restore } = {}) {
     fEdit = null;
     if (!p) return;
     fEdit = gui.addFolder(t('inter.gui.edit'));
-    fEdit.add(p, 'radius', 0.4, 3.5, 0.05).name(t('inter.gui.radius')).onChange(() => (p.m = massFromRadius(p.radius)));
-    const texOptions = Object.fromEntries(TEX_NAMES.map((k, i) => [t(`tex.${k}`), i]));
-    fEdit.add(p, 'tex', texOptions).name(t('inter.gui.texture')).onChange((v) => {
-      p.mesh.material.map = getTexture(Number(v));
-      p.tex = Number(v);
-      p.mesh.material.needsUpdate = true;
-    });
+    const sat = p.kind === 'satellite';
+    fEdit.add(p, 'radius', sat ? 0.1 : 0.4, sat ? 0.8 : 3.5, 0.05).name(t('inter.gui.radius')).onChange(() => (p.m = sat ? SATELLITE_MASS : massFromRadius(p.radius)));
+    if (!sat) {
+      const texOptions = Object.fromEntries(TEX_NAMES.map((k, i) => [t(`tex.${k}`), i]));
+      fEdit.add(p, 'tex', texOptions).name(t('inter.gui.texture')).onChange((v) => {
+        p.mesh.material.map = getTexture(Number(v));
+        p.tex = Number(v);
+        p.mesh.material.needsUpdate = true;
+        syncRings(p);
+      });
+    }
     if (state.mode === 'fixed') fEdit.add(p, 'speed', -3, 3, 0.01).name(t('inter.gui.orbitSpeed'));
     fEdit.add(p, 'spin', -5, 5, 0.1).name(t('inter.gui.spin'));
     fEdit.add({ del: () => removePlanet(p) }, 'del').name(t('inter.gui.delete'));
@@ -281,7 +413,7 @@ export function mount(container, { params, restore } = {}) {
   const posAttr = (p) => p.trail.geometry.attributes.position;
 
   stage.onUpdate((dt) => {
-    const sdt = paused ? 0 : dt * state.speed;
+    const sdt = paused || aim ? 0 : dt * state.speed; // al apuntar un lanzamiento la simulación se detiene
     sun.rotation.y += 0.1 * sdt;
 
     if (state.mode === 'gravity') {
@@ -291,16 +423,12 @@ export function mount(container, { params, restore } = {}) {
         for (const ev of step(world, SUBSTEP)) {
           if (ev.type === 'merge') {
             const rem = ev.removed;
-            ev.survivor.tex = ev.survivor.m >= rem.m ? ev.survivor.tex : rem.tex;
+            syncRings(ev.survivor);
             flash(ev.survivor.x, ev.survivor.y, ev.survivor.radius * 5);
             boom();
             announce(t('inter.merged'));
             planets.splice(planets.indexOf(rem), 1);
-            scene.remove(rem.mesh, rem.orbit, rem.trail);
-            rem.mesh.material.dispose();
-            rem.orbit.geometry.dispose();
-            rem.trail.geometry.dispose();
-            rem.trail.material.dispose();
+            disposeObjects(rem);
             if (selected === rem) select(ev.survivor);
             updateCount();
           } else {
@@ -312,11 +440,7 @@ export function mount(container, { params, restore } = {}) {
             const i = planets.indexOf(ev.body);
             if (i >= 0) {
               planets.splice(i, 1);
-              scene.remove(ev.body.mesh, ev.body.orbit, ev.body.trail);
-              ev.body.mesh.material.dispose();
-              ev.body.orbit.geometry.dispose();
-              ev.body.trail.geometry.dispose();
-              ev.body.trail.material.dispose();
+              disposeObjects(ev.body);
               if (selected === ev.body) select(null);
               updateCount();
             }
@@ -337,6 +461,7 @@ export function mount(container, { params, restore } = {}) {
       }
       p.mesh.position.set(p.x, p.y, 0);
       p.mesh.rotation.y += p.spin * sdt;
+      if (p.kind === 'satellite') p.mesh.rotation.x += p.spin * 0.4 * sdt;
 
       if (state.mode === 'gravity' && state.trails) {
         p.trailT += dt;
@@ -356,7 +481,7 @@ export function mount(container, { params, restore } = {}) {
 
     if (selected) {
       selRing.position.set(selected.x, selected.y, 0);
-      selRing.scale.setScalar(selected.radius * 2.8 + 0.4);
+      selRing.scale.setScalar(Math.max(selected.radius * 2.8 + 0.4, 1.3));
     }
 
     for (let i = flashes.length - 1; i >= 0; i--) {
@@ -385,7 +510,7 @@ export function mount(container, { params, restore } = {}) {
     const rect = canvas.getBoundingClientRect();
     ndc.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
     raycaster.setFromCamera(ndc, camera);
-    return raycaster.intersectObjects(planes(), false)[0]?.object.userData.planet ?? null;
+    return raycaster.intersectObjects(planes(), true)[0]?.object.userData.planet ?? null;
   }
   const planes = () => planets.map((p) => p.mesh);
 
@@ -409,10 +534,14 @@ export function mount(container, { params, restore } = {}) {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     down = { x: e.clientX, y: e.clientY, t: performance.now() };
     if (state.launch) {
+      // Lanzar: desde un cuerpo existente (se vuelve a lanzar) o desde un punto libre (cuerpo nuevo)
+      const existing = pickPlanet(e);
       const pt = planePoint(e);
-      if (pt) {
-        aim = { x: pt.x, y: pt.y };
+      if (existing) aim = { x: existing.x, y: existing.y, planet: existing };
+      else if (pt) aim = { x: pt.x, y: pt.y, planet: null };
+      if (aim) {
         canvas.setPointerCapture(e.pointerId);
+        select(null);
       }
     }
   });
@@ -438,9 +567,18 @@ export function mount(container, { params, restore } = {}) {
       dragLine.visible = false;
       aimGeo.setDrawRange(0, 0);
       down = null;
-      if (pt && Math.hypot(pt.x - start.x, pt.y - start.y) > 0.8) {
-        addPlanetAt(start.x, start.y, { vx: (pt.x - start.x) * LAUNCH_K, vy: (pt.y - start.y) * LAUNCH_K });
-      }
+      const dragged = pt && Math.hypot(pt.x - start.x, pt.y - start.y) > 0.8;
+      if (dragged && start.planet) {
+        const q = start.planet;
+        q.vx = (pt.x - start.x) * LAUNCH_K;
+        q.vy = (pt.y - start.y) * LAUNCH_K;
+        q.trailCount = 0;
+        q.trail.geometry.setDrawRange(0, 0);
+        blip(900, 0.2, 0.1);
+        toast(t('inter.relaunched'));
+      } else if (dragged) {
+        placeSelected(start.x, start.y, { vx: (pt.x - start.x) * LAUNCH_K, vy: (pt.y - start.y) * LAUNCH_K });
+      } else if (start.planet) select(start.planet);
       return;
     }
     if (!down) return;
@@ -451,7 +589,7 @@ export function mount(container, { params, restore } = {}) {
     const hit = pickPlanet(e);
     if (hit) return select(hit);
     const pt = planePoint(e);
-    if (pt) addPlanetAt(pt.x, pt.y);
+    if (pt) placeSelected(pt.x, pt.y);
   });
 
   function setLaunch(on) {
@@ -471,7 +609,6 @@ export function mount(container, { params, restore } = {}) {
   toolbar.innerHTML = `
     <p class="toolbar-title"></p>
     <div class="toolbar-actions">
-      <button type="button" class="btn btn-sm" data-act="random"></button>
       <button type="button" class="btn btn-sm" data-act="undo"></button>
       <button type="button" class="btn btn-sm" data-act="clear"></button>
       <button type="button" class="btn btn-sm" data-act="pause" aria-pressed="false"></button>
@@ -486,7 +623,6 @@ export function mount(container, { params, restore } = {}) {
   const clearBtn = $('[data-act="clear"]');
   const pauseBtn = $('[data-act="pause"]');
   const launchBtn = $('[data-act="launch"]');
-  $('[data-act="random"]').textContent = t('inter.random');
   undoBtn.textContent = t('inter.undo');
   clearBtn.textContent = t('inter.clear');
   $('[data-act="center"]').textContent = t('inter.center');
@@ -503,19 +639,12 @@ export function mount(container, { params, restore } = {}) {
     undoBtn.disabled = clearBtn.disabled = planets.length === 0;
   }
 
-  function randomPoint() {
-    const r = rand(world.starRadius + 6, 60);
-    const a = rand(0, Math.PI * 2);
-    return [r * Math.cos(a), r * Math.sin(a)];
-  }
   function centerCamera() {
     camera.position.set(...HOME);
     controls.target.set(0, 0, 0);
   }
   function doAction(act) {
-    if (act === 'random') {
-      for (let i = 0; i < 20 && !addPlanetAt(...randomPoint()); i++);
-    } else if (act === 'undo') {
+    if (act === 'undo') {
       if (planets.length) removePlanet(planets[planets.length - 1]);
     } else if (act === 'clear') clearAll();
     else if (act === 'pause') {
@@ -528,6 +657,73 @@ export function mount(container, { params, restore } = {}) {
     const btn = e.target.closest('button[data-act]');
     if (btn) doAction(btn.dataset.act);
   });
+
+  /* ---------- Menú izquierdo de cuerpos (con miniaturas) ---------- */
+  const SAT_SVG =
+    '<svg viewBox="0 0 40 40" width="26" height="26"><rect x="14" y="15" width="12" height="10" rx="1.5" fill="#d8b24a"/><rect x="2" y="17" width="10" height="6" fill="#2b5cc9"/><rect x="28" y="17" width="10" height="6" fill="#2b5cc9"/><path d="M20 15 L17 9 H23 Z" fill="#ddd"/><path d="M4 17v6M7 17v6M10 17v6M30 17v6M33 17v6M36 17v6" stroke="#0a1a44" stroke-width="0.6"/></svg>';
+  function makeThumb(c) {
+    const el = document.createElement('span');
+    el.className = 'thumb';
+    el.setAttribute('aria-hidden', 'true');
+    if (c.key === 'random') {
+      el.classList.add('thumb-random');
+      el.textContent = '✦';
+    } else if (c.key === 'satellite') {
+      el.classList.add('thumb-sat');
+      el.innerHTML = SAT_SVG;
+    } else {
+      const src = c.tex < 9 ? TEX.planets[c.tex] : proceduralTexture(PROC_KEYS[c.tex - 9], 128).image.toDataURL();
+      el.style.backgroundImage = `url("${src}")`;
+      if (c.key === 'saturn') el.classList.add('thumb-ring');
+    }
+    return el;
+  }
+
+  const bodyMenu = document.createElement('aside');
+  bodyMenu.className = 'body-menu';
+  bodyMenu.innerHTML = `
+    <button type="button" class="body-menu-head" aria-expanded="true">
+      <span class="body-menu-title"></span><span class="body-menu-chev" aria-hidden="true">▾</span>
+    </button>
+    <div class="body-menu-list" role="radiogroup"></div>
+    <p class="body-menu-hint"></p>`;
+  const bodyHead = bodyMenu.querySelector('.body-menu-head');
+  const bodyList = bodyMenu.querySelector('.body-menu-list');
+  bodyMenu.querySelector('.body-menu-title').textContent = t('inter.bodies.title');
+  bodyMenu.querySelector('.body-menu-hint').textContent = t('inter.bodies.hint');
+  bodyList.setAttribute('aria-label', t('inter.bodies.title'));
+  for (const c of CATALOG) {
+    const label = document.createElement('label');
+    label.className = 'body-item';
+    const input = document.createElement('input');
+    input.type = 'radio';
+    input.name = 'body-pick';
+    input.value = c.key;
+    input.checked = c.key === state.pick;
+    input.addEventListener('change', () => {
+      state.pick = c.key;
+      announce(t(c.name));
+    });
+    const name = document.createElement('span');
+    name.className = 'body-name';
+    name.textContent = t(c.name);
+    label.append(input, makeThumb(c), name);
+    bodyList.appendChild(label);
+  }
+  function setBodyMenuOpen(open) {
+    bodyHead.setAttribute('aria-expanded', String(open));
+    bodyList.hidden = !open;
+    bodyMenu.querySelector('.body-menu-hint').hidden = !open;
+    bodyMenu.classList.toggle('is-collapsed', !open);
+  }
+  bodyHead.addEventListener('click', () => setBodyMenuOpen(bodyHead.getAttribute('aria-expanded') !== 'true'));
+  setBodyMenuOpen(!window.matchMedia('(max-width: 720px)').matches);
+  container.appendChild(bodyMenu);
+  function setPick(key) {
+    if (!CATALOG.some((c) => c.key === key)) return;
+    state.pick = key;
+    bodyList.querySelectorAll('input').forEach((i) => (i.checked = i.value === key));
+  }
 
   /* ---------- Guardar / cargar / compartir / captura ---------- */
   function serialize() {
@@ -641,6 +837,7 @@ export function mount(container, { params, restore } = {}) {
     camera.position.fromArray(restore.camera);
     controls.target.fromArray(restore.target);
     paused = restore.paused;
+    setPick(restore.pick);
     state.speed = restore.speed;
     gui.controllersRecursive().forEach((c) => c.updateDisplay());
   } else if (urlData) loadState(urlData, { silent: false });
@@ -652,14 +849,20 @@ export function mount(container, { params, restore } = {}) {
 
   return {
     hint: t('inter.hint'),
-    getState: () => ({ data: serialize(), camera: camera.position.toArray(), target: controls.target.toArray(), paused, speed: state.speed }),
+    getState: () => ({ pick: state.pick, data: serialize(), camera: camera.position.toArray(), target: controls.target.toArray(), paused, speed: state.speed }),
     dispose() {
       window.removeEventListener('keydown', onKey);
       stopAmbient();
       loader.hide();
       gui.destroy();
       toolbar.remove();
+      bodyMenu.remove();
       sphereGeo.dispose();
+      ringGeo.dispose();
+      ringMat.map.dispose();
+      ringMat.dispose();
+      Object.values(satGeos).forEach((g) => g.dispose());
+      Object.values(satMats).forEach((m) => m.dispose());
       ringTex.dispose();
       disposeProceduralTextures();
       stage.dispose();

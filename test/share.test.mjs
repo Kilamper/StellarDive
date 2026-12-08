@@ -29,5 +29,5 @@ test('los valores se acotan y la lista se limita', () => {
   const d = decodeState(crafted);
   assert.strictEqual(d.star, 'sun');
   assert.strictEqual(d.planets.length, MAX_PLANETS);
-  assert.ok(d.planets[0].tex <= 13 && d.planets[0].radius <= 4 && d.planets[0].a <= 400 && d.planets[0].speed <= 10);
+  assert.ok(d.planets[0].tex <= 15 && d.planets[0].radius <= 4 && d.planets[0].a <= 400 && d.planets[0].speed <= 10);
 });

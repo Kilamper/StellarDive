@@ -6,9 +6,11 @@ export const STARS = {
   blue: { radius: 6.5, tint: 0x8fbcff, bright: 1.9, light: 0xaed0ff, intensity: 2.6, mass: 2600, glow: [0x7fb4ff, 0x3a6aff] },
 };
 
-export const DENSITY = 3; // masa = DENSITY · r³
-export const massFromRadius = (r) => DENSITY * r * r * r;
-export const radiusFromMass = (m) => Math.cbrt(m / DENSITY);
+// Masa ∝ r² (sandbox): así los planetas pequeños retienen satélites sin que los gigantes dominen el sistema.
+export const DENSITY = 8;
+export const SATELLITE_MASS = 0.02;
+export const massFromRadius = (r) => DENSITY * r * r;
+export const radiusFromMass = (m) => Math.sqrt(m / DENSITY);
 
 export function createWorld({ G = 1, starMass = 1000, starRadius = 4, softening = 0.6, escapeRadius = 420 } = {}) {
   return { G, starMass, starRadius, softening, escapeRadius, bodies: [] };
@@ -17,8 +19,14 @@ export function createWorld({ G = 1, starMass = 1000, starRadius = 4, softening 
 /** Velocidad circular alrededor de la estrella en (x, y). dir=+1 antihorario, -1 horario. */
 export function circularVelocity(world, x, y, dir = 1) {
   const r = Math.hypot(x, y);
-  const v = Math.sqrt((world.G * world.starMass) / r);
+  const v = orbitSpeed(world, world.starMass, r);
   return { vx: (-y / r) * v * dir, vy: (x / r) * v * dir };
+}
+
+/** Velocidad circular a distancia d de una masa M, teniendo en cuenta el suavizado de la fuerza. */
+export function orbitSpeed(world, M, d) {
+  const e2 = world.softening * world.softening;
+  return Math.sqrt((world.G * M * d * d) / Math.pow(d * d + e2, 1.5));
 }
 
 function accelerations(world, out) {
@@ -95,7 +103,8 @@ function resolveCollisions(world) {
       for (let j = i + 1; j < bodies.length; j++) {
         const a = bodies[i];
         const b = bodies[j];
-        if (Math.hypot(a.x - b.x, a.y - b.y) >= (a.radius + b.radius) * 0.85) continue;
+        // hitRadius permite que un cuerpo se dibuje grande pero colisione como uno pequeño (satélites)
+        if (Math.hypot(a.x - b.x, a.y - b.y) >= ((a.hitRadius ?? a.radius) + (b.hitRadius ?? b.radius)) * 0.85) continue;
         const big = a.m >= b.m ? a : b;
         const small = big === a ? b : a;
         const m = a.m + b.m;

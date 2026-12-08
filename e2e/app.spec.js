@@ -98,13 +98,51 @@ test('Sistema Interactivo: crear, deshacer, gravedad y compartir', async ({ page
   await expect(page.locator('.toolbar-count')).toHaveText('2/40');
 });
 
+test('Sistema Interactivo: elegir cuerpo del menú, satélite y relanzar uno existente', async ({ page }) => {
+  await page.goto('/#/interactive');
+  await skipLoader(page);
+  const count = page.locator('.toolbar-count');
+  await expect(page.locator('.body-menu')).toBeVisible();
+  await expect(page.locator('.body-item')).toHaveCount(12);
+  // el menú ocupa el mismo ancho que el panel de controles
+  const menuW = (await page.locator('.body-menu').boundingBox()).width;
+  const guiW = (await page.locator('.stellar-gui').boundingBox()).width;
+  expect(Math.abs(menuW - guiW)).toBeLessThan(4);
+
+  await page.click('.body-item:has-text("Tierra")');
+  await page.mouse.click(760, 330);
+  await expect(count).toHaveText('1/40');
+  await page.click('[data-act="pause"]');
+
+  await page.click('.body-item:has-text("Satélite")');
+  await page.mouse.click(775, 335);
+  await expect(count).toHaveText('2/40');
+  await expect(page.locator('.toast')).toContainText('gravedad');
+  await expect(page.locator('.controller:has-text("Modo") select option:checked')).toHaveText('Gravedad real');
+
+  await page.click('[data-act="launch"]');
+  await page.mouse.move(760, 330);
+  await page.mouse.down();
+  await page.mouse.move(840, 380, { steps: 4 });
+  await page.mouse.up();
+  await expect(page.locator('.toast').last()).toContainText('lanzado de nuevo');
+  await expect(count).toHaveText('2/40'); // relanzar no crea otro cuerpo
+
+  // lanzar desde un punto libre crea un cuerpo nuevo con el seleccionado
+  await page.mouse.move(400, 200);
+  await page.mouse.down();
+  await page.mouse.move(450, 230, { steps: 4 });
+  await page.mouse.up();
+  await expect(count).toHaveText('3/40');
+});
+
 test('el cambio de idioma conserva el sistema creado', async ({ page }) => {
   await page.goto('/#/interactive');
   await skipLoader(page);
   await page.mouse.click(400, 300);
   await expect(page.locator('.toolbar-count')).toHaveText('1/40');
   await page.click('#setLang');
-  await expect(page.locator('.toolbar-title')).toHaveText('Click the screen to add planets');
+  await expect(page.locator('.toolbar-title')).toHaveText('Click the screen to place the chosen body');
   await expect(page.locator('.toolbar-count')).toHaveText('1/40');
 });
 
