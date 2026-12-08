@@ -12,6 +12,8 @@ export const PALETTES = {
   ganymede: { stops: ['#3a3430', '#6e645a', '#a39a8c', '#cfc8bb'], bands: 0.1 },
   callisto: { stops: ['#1c1814', '#3b342c', '#5e5448', '#8a7d6c'], bands: 0.05 },
   titan: { stops: ['#7a4a10', '#b8741c', '#e09a38', '#f4c46a'], bands: 0.6 },
+  star_blue: { stops: ['#1b3fb8', '#4f86ff', '#a9ccff', '#f4f9ff', '#ffffff'], bands: 0 },
+  star_red: { stops: ['#3a0600', '#8f1a06', '#d8420f', '#ff8a3c', '#ffc27a'], bands: 0 },
   comet: { stops: ['#2a2622', '#4f4841', '#807566', '#b8ab98'], bands: 0 },
   pluto: { stops: ['#3b2a22', '#8a6a55', '#c9ab92', '#efe0d0'], bands: 0.15 },
 };

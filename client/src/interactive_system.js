@@ -4,7 +4,8 @@ import { createStage, createTextureLoader, createGlow } from './common.js';
 import { showLoadingScreen } from './loading_screen.js';
 import { interactive_system_textures as TEX } from './textures.js';
 import { proceduralTexture, disposeProceduralTextures, makeRingTexture } from './procedural.js';
-import { STARS, SATELLITE_MASS, createWorld, circularVelocity, orbitSpeed, step, predictPath, massFromRadius } from './physics.js';
+import { STARS, SATELLITE_MASS, createWorld, circularVelocity3, step, predictPath, massFromRadius } from './physics.js';
+import { createSatelliteKit } from './satellite.js';
 import { encodeState, decodeState, MAX_PLANETS } from './share.js';
 import { startAmbient, stopAmbient, blip, boom } from './audio.js';
 import { t } from './i18n.js';
@@ -19,7 +20,7 @@ const PROC_KEYS = ['lava', 'ice', 'desert', 'toxic', 'gas', 'pluto'];
 const TEX_NAMES = ['earth', 'mars', 'jupiter', 'mercury', 'venus', 'moon', 'neptune', 'uranus', 'saturn', ...PROC_KEYS];
 const RANDOM_TEX_COUNT = 14; // los aleatorios no incluyen Plutón ni el satélite
 const SAT = 15; // índice de textura reservado al satélite artificial
-const SAT_RADIUS = 0.35;
+const SAT_RADIUS = 0.45;
 
 // Catálogo del menú izquierdo: tex = índice en TEX_NAMES
 const CATALOG = [
@@ -63,6 +64,9 @@ export function mount(container, { params, restore } = {}) {
     const s = STARS[key];
     state.star = key;
     sun.scale.setScalar(s.radius);
+    // Cada tipo de estrella tiene su propia textura (el Sol usa la imagen real)
+    sun.material.map = s.tex ? proceduralTexture(s.tex, 1024) : sunTexture;
+    sun.material.needsUpdate = true;
     sun.material.color.set(s.tint).multiplyScalar(s.bright * 1.25);
     light.color.set(s.light);
     light.intensity = s.intensity;
@@ -108,40 +112,36 @@ export function mount(container, { params, restore } = {}) {
     }
   }
 
-  // Satélite artificial: cuerpo dorado, paneles solares y antena (geometrías compartidas)
-  const satGeos = {
-    body: new THREE.BoxGeometry(0.6, 0.5, 0.5),
-    panel: new THREE.BoxGeometry(1.1, 0.04, 0.5),
-    dish: new THREE.ConeGeometry(0.22, 0.2, 16),
-    hit: new THREE.SphereGeometry(1.6, 8, 6),
-  };
-  const satMats = {
-    body: new THREE.MeshPhongMaterial({ color: 0xd8b24a, shininess: 70 }),
-    panel: new THREE.MeshPhongMaterial({ color: 0x2b5cc9, shininess: 90, emissive: 0x0a1a44 }),
-    dish: new THREE.MeshPhongMaterial({ color: 0xdddddd, shininess: 40 }),
-    hit: new THREE.MeshBasicMaterial({ visible: false }),
-  };
-  function createSatelliteMesh() {
-    const g = new THREE.Group();
-    g.add(new THREE.Mesh(satGeos.body, satMats.body));
-    for (const sx of [-1, 1]) {
-      const panel = new THREE.Mesh(satGeos.panel, satMats.panel);
-      panel.position.x = sx * 0.95;
-      g.add(panel);
-    }
-    const dish = new THREE.Mesh(satGeos.dish, satMats.dish);
-    dish.position.y = 0.35;
-    g.add(dish);
-    g.add(new THREE.Mesh(satGeos.hit, satMats.hit));
-    return g;
-  }
+  const satKit = createSatelliteKit();
 
   const orbitMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: settings.contrast ? 0.8 : 0.3 });
   const trailColor = new THREE.Color();
 
   let selected = null;
-  const plane = new THREE.Mesh(new THREE.PlaneGeometry(2000, 2000), new THREE.MeshBasicMaterial({ visible: false }));
-  scene.add(plane);
+  /* ---------- Plano de colocación: el plano 2D que se ve ahora en pantalla ---------- */
+  const ORIGIN = new THREE.Vector3();
+  const SNAP_COS = Math.cos(THREE.MathUtils.degToRad(3));
+  const tmpV = new THREE.Vector3();
+  const tmpQ = new THREE.Quaternion();
+  const viewPlane = new THREE.Plane();
+  const raycaster = new THREE.Raycaster();
+  const ndc = new THREE.Vector2();
+
+  // Orientación del plano: la de la cámara. Si la vista es casi cenital se usa el plano base XY.
+  function placementQuaternion() {
+    return Math.abs(camera.quaternion.w) > SNAP_COS ? new THREE.Quaternion() : camera.quaternion.clone();
+  }
+  function setRay(e) {
+    const rect = canvas.getBoundingClientRect();
+    ndc.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+    raycaster.setFromCamera(ndc, camera);
+  }
+  /** Punto del rayo del puntero sobre el plano de orientación q que pasa por `through`. */
+  function planePoint(e, q, through = ORIGIN) {
+    setRay(e);
+    viewPlane.setFromNormalAndCoplanarPoint(tmpV.set(0, 0, 1).applyQuaternion(q), through);
+    return raycaster.ray.intersectPlane(viewPlane, new THREE.Vector3());
+  }
 
   function buildOrbit(p) {
     if (p.orbit) {
@@ -154,6 +154,7 @@ export function mount(container, { params, restore } = {}) {
       pts.push(new THREE.Vector3(p.a * Math.cos(a), p.b * Math.sin(a), 0));
     }
     p.orbit = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), orbitMat);
+    p.orbit.quaternion.copy(p.q); // la elipse vive en el plano orbital del planeta
     p.orbit.visible = state.mode === 'fixed';
     scene.add(p.orbit);
   }
@@ -171,12 +172,12 @@ export function mount(container, { params, restore } = {}) {
   }
 
   // Un planeta mantiene a la vez los parámetros de órbita fija y los de gravedad.
-  function makePlanet({ tex, radius, spin, a, b, angle, speed, x, y, vx, vy }) {
+  function makePlanet({ tex, radius, spin, a, b, angle, speed, x, y, z = 0, vx, vy, vz = 0, qx = 0, qy = 0, qz = 0, qw = 1 }) {
     const kind = tex === SAT ? 'satellite' : 'planet';
-    const mesh = kind === 'satellite' ? createSatelliteMesh() : new THREE.Mesh(sphereGeo, new THREE.MeshPhongMaterial({ map: getTexture(tex), shininess: 5 }));
+    const mesh = kind === 'satellite' ? satKit.create() : new THREE.Mesh(sphereGeo, new THREE.MeshPhongMaterial({ map: getTexture(tex), shininess: 5 }));
     mesh.scale.setScalar(0.001);
     scene.add(mesh);
-    const p = { kind, tex, radius, spin, a, b, angle, speed, x, y, vx, vy, m: kind === 'satellite' ? SATELLITE_MASS : massFromRadius(radius), mesh, rings: null, orbit: null, trail: null, born: 0, trailT: 0 };
+    const p = { kind, tex, radius, spin, a, b, angle, speed, x, y, z, vx, vy, vz, q: new THREE.Quaternion(qx, qy, qz, qw), m: kind === 'satellite' ? SATELLITE_MASS : massFromRadius(radius), mesh, rings: null, orbit: null, trail: null, born: 0, trailT: 0 };
     if (kind === 'satellite') p.hitRadius = 0.05;
     mesh.userData.planet = p;
     mesh.traverse((o) => (o.userData.planet = p));
@@ -212,13 +213,16 @@ export function mount(container, { params, restore } = {}) {
     [...planets].forEach(removePlanet);
   }
 
-  function fixedPosition(p, out) {
-    out.x = p.a * Math.cos(p.angle);
-    out.y = p.b * Math.sin(p.angle);
+  const fixedVec = new THREE.Vector3();
+  function fixedPosition(p) {
+    fixedVec.set(p.a * Math.cos(p.angle), p.b * Math.sin(p.angle), 0).applyQuaternion(p.q);
+    p.x = fixedVec.x;
+    p.y = fixedVec.y;
+    p.z = fixedVec.z;
   }
 
-  const tmp = { x: 0, y: 0 };
-  function addPlanetAt(px, py, overrides = {}) {
+  /** Añade un cuerpo en el punto P (mundo) sobre el plano de orientación q. */
+  function addPlanetAt(P, q, overrides = {}) {
     if (planets.length >= MAX_PLANETS) removePlanet(planets[0]);
     const isSat = overrides.tex === SAT;
     if (isSat && state.mode !== 'gravity') {
@@ -229,29 +233,27 @@ export function mount(container, { params, restore } = {}) {
     }
     const radius = overrides.radius ?? rand(0.6, 2.4);
     const minA = world.starRadius + radius + (isSat ? 1.5 : 3);
+    const normal = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+    const pos = P.clone();
     let a, b, angle;
     if (state.mode === 'fixed') {
+      const local = P.clone().applyQuaternion(tmpQ.copy(q).invert()); // coordenadas dentro del plano
       const k = rand(0.6, 1);
-      a = Math.sqrt(px * px + (py / k) ** 2);
+      a = Math.sqrt(local.x * local.x + (local.y / k) ** 2);
       if (a < minA) a = minA;
       if (a > MAX_ORBIT) return null;
       b = a * k;
-      angle = Math.atan2(py / k, px);
+      angle = Math.atan2(local.y / k, local.x);
     } else {
-      let d = Math.hypot(px, py);
+      let d = pos.length();
       if (d < minA) {
-        if (d < 1e-6) {
-          px = minA;
-          py = 0;
-        } else {
-          px *= minA / d;
-          py *= minA / d;
-        }
+        if (d < 1e-6) pos.set(minA, 0, 0).applyQuaternion(q);
+        else pos.multiplyScalar(minA / d);
         d = minA;
       }
       if (d > MAX_ORBIT) return null;
       a = b = d;
-      angle = Math.atan2(py, px);
+      angle = 0;
     }
     const sign = Math.random() < 0.15 ? -1 : 1;
     const speed = overrides.speed ?? sign * 0.9 * Math.pow(12 / a, 1.2);
@@ -260,37 +262,40 @@ export function mount(container, { params, restore } = {}) {
       radius,
       spin: overrides.spin ?? rand(0.3, 2.2),
       a, b, angle, speed,
-      x: a * Math.cos(angle),
-      y: b * Math.sin(angle),
-      vx: 0, vy: 0,
+      x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
+      qx: q.x, qy: q.y, qz: q.z, qw: q.w,
     });
-    if (state.mode === 'gravity') {
-      p.x = px;
-      p.y = py;
+    if (state.mode === 'fixed') fixedPosition(p);
+    else {
+      p.x = pos.x;
+      p.y = pos.y;
+      p.z = pos.z;
       const explicit = overrides.vx !== undefined;
-      let v = explicit ? { vx: overrides.vx, vy: overrides.vy } : circularVelocity(world, p.x, p.y, sign);
+      let v = explicit ? { vx: overrides.vx, vy: overrides.vy, vz: overrides.vz ?? 0 } : circularVelocity3(world, world.starMass, pos, normal, sign);
       let jitter = explicit ? 1 : rand(0.88, 1.04);
       if (isSat && !explicit) {
         // Un satélite colocado cerca de un planeta lo orbita; si no, orbita la estrella
         const host = nearestHost(p);
         if (host) {
-          const dx = p.x - host.x;
-          const dy = p.y - host.y;
           // Se ajusta a una órbita estable (dentro de la esfera de Hill) en la dirección del clic
-          const len = Math.hypot(dx, dy) || 1;
+          const rel = new THREE.Vector3(p.x - host.x, p.y - host.y, p.z - host.z);
           const d = host.radius * 1.5 + 0.2;
-          p.x = host.x + (dx / len) * d;
-          p.y = host.y + (dy / len) * d;
-          const dir = host.x * host.vy - host.y * host.vx < 0 ? -1 : 1;
-          const speed = orbitSpeed(world, host.m, d);
-          const ux = (p.x - host.x) / d;
-          const uy = (p.y - host.y) / d;
-          v = { vx: host.vx - uy * speed * dir, vy: host.vy + ux * speed * dir };
+          rel.setLength(d);
+          p.x = host.x + rel.x;
+          p.y = host.y + rel.y;
+          p.z = host.z + rel.z;
+          const lz = host.x * host.vy - host.y * host.vx;
+          const lx = host.y * host.vz - host.z * host.vy;
+          const ly = host.z * host.vx - host.x * host.vz;
+          const dir = lx * normal.x + ly * normal.y + lz * normal.z < 0 ? -1 : 1;
+          const cv = circularVelocity3(world, host.m, rel, normal, dir);
+          v = { vx: host.vx + cv.vx, vy: host.vy + cv.vy, vz: host.vz + cv.vz };
           jitter = 1;
         }
       }
       p.vx = v.vx * jitter;
       p.vy = v.vy * jitter;
+      p.vz = v.vz * jitter;
     }
     blip(480 + Math.random() * 300);
     announce(t('inter.created', { n: planets.length }));
@@ -303,7 +308,7 @@ export function mount(container, { params, restore } = {}) {
     let bestD = Infinity;
     for (const q of planets) {
       if (q === sat || q.kind !== 'planet') continue;
-      const d = Math.hypot(sat.x - q.x, sat.y - q.y);
+      const d = Math.hypot(sat.x - q.x, sat.y - q.y, sat.z - q.z);
       if (d < q.radius * 4 + 1.5 && d < bestD) {
         best = q;
         bestD = d;
@@ -313,10 +318,10 @@ export function mount(container, { params, restore } = {}) {
   }
 
   /* ---------- Cuerpo seleccionado en el menú ---------- */
-  function placeSelected(px, py, extra = {}) {
+  function placeSelected(P, q, extra = {}) {
     const entry = CATALOG.find((c) => c.key === state.pick) ?? CATALOG[0];
-    if (entry.key === 'random') return addPlanetAt(px, py, extra);
-    return addPlanetAt(px, py, { tex: entry.tex, radius: entry.radius, spin: entry.spin, ...extra });
+    if (entry.key === 'random') return addPlanetAt(P, q, extra);
+    return addPlanetAt(P, q, { tex: entry.tex, radius: entry.radius, spin: entry.spin, ...extra });
   }
 
   /* ---------- Cambio de modo (órbitas fijas ↔ gravedad) ---------- */
@@ -324,25 +329,37 @@ export function mount(container, { params, restore } = {}) {
     if (state.mode === mode) return;
     state.mode = mode;
     world.bodies.length = 0;
+    const pos = new THREE.Vector3();
+    const vel = new THREE.Vector3();
+    const L = new THREE.Vector3();
+    const yAxis = new THREE.Vector3();
+    const basis = new THREE.Matrix4();
     for (const p of planets) {
       if (mode === 'gravity') {
-        fixedPosition(p, tmp);
-        p.x = tmp.x;
-        p.y = tmp.y;
-        const dir = p.speed < 0 ? -1 : 1;
-        const v = circularVelocity(world, p.x, p.y, dir);
+        fixedPosition(p);
+        const n = new THREE.Vector3(0, 0, 1).applyQuaternion(p.q);
+        const v = circularVelocity3(world, world.starMass, { x: p.x, y: p.y, z: p.z }, n, p.speed < 0 ? -1 : 1);
         p.vx = v.vx;
         p.vy = v.vy;
+        p.vz = v.vz;
         p.m = p.kind === 'satellite' ? SATELLITE_MASS : massFromRadius(p.radius);
         p.trailCount = 0;
         p.trail.geometry.setDrawRange(0, 0);
         world.bodies.push(p);
       } else {
-        const r = Math.hypot(p.x, p.y) || 1;
-        const dir = p.x * p.vy - p.y * p.vx < 0 ? -1 : 1;
+        // Plano orbital = plano que contiene la posición y la velocidad actuales
+        pos.set(p.x, p.y, p.z);
+        vel.set(p.vx, p.vy, p.vz);
+        L.crossVectors(pos, vel);
+        if (L.length() < 1e-6) L.set(0, 0, 1).applyQuaternion(p.q);
+        L.normalize();
+        const r = pos.length() || 1;
+        pos.divideScalar(r);
+        yAxis.crossVectors(L, pos);
+        p.q.setFromRotationMatrix(basis.makeBasis(pos, yAxis, L));
         p.a = p.b = r;
-        p.angle = Math.atan2(p.y, p.x);
-        p.speed = dir * 0.9 * Math.pow(12 / r, 1.2);
+        p.angle = 0;
+        p.speed = 0.9 * Math.pow(12 / r, 1.2);
         buildOrbit(p);
       }
       p.orbit.visible = mode === 'fixed';
@@ -399,9 +416,9 @@ export function mount(container, { params, restore } = {}) {
 
   /* ---------- Bucle ---------- */
   const flashes = [];
-  function flash(x, y, size) {
+  function flash(x, y, z, size) {
     const g = createGlow(0xffe0a0, size);
-    g.position.set(x, y, 0);
+    g.position.set(x, y, z);
     g.userData.life = 0;
     scene.add(g);
     flashes.push(g);
@@ -424,7 +441,7 @@ export function mount(container, { params, restore } = {}) {
           if (ev.type === 'merge') {
             const rem = ev.removed;
             syncRings(ev.survivor);
-            flash(ev.survivor.x, ev.survivor.y, ev.survivor.radius * 5);
+            flash(ev.survivor.x, ev.survivor.y, ev.survivor.z, ev.survivor.radius * 5);
             boom();
             announce(t('inter.merged'));
             planets.splice(planets.indexOf(rem), 1);
@@ -432,7 +449,7 @@ export function mount(container, { params, restore } = {}) {
             if (selected === rem) select(ev.survivor);
             updateCount();
           } else {
-            flash(ev.body.x, ev.body.y, ev.body.radius * 4);
+            flash(ev.body.x, ev.body.y, ev.body.z, ev.body.radius * 4);
             if (ev.type === 'absorb') {
               boom();
               announce(t('inter.absorbed'));
@@ -455,11 +472,9 @@ export function mount(container, { params, restore } = {}) {
       p.mesh.scale.setScalar(Math.max(0.001, p.radius * ease));
       if (state.mode === 'fixed') {
         p.angle += p.speed * sdt;
-        fixedPosition(p, tmp);
-        p.x = tmp.x;
-        p.y = tmp.y;
+        fixedPosition(p);
       }
-      p.mesh.position.set(p.x, p.y, 0);
+      p.mesh.position.set(p.x, p.y, p.z);
       p.mesh.rotation.y += p.spin * sdt;
       if (p.kind === 'satellite') p.mesh.rotation.x += p.spin * 0.4 * sdt;
 
@@ -471,7 +486,7 @@ export function mount(container, { params, restore } = {}) {
           arr.copyWithin(3, 0, (TRAIL_LEN - 1) * 3);
           arr[0] = p.x;
           arr[1] = p.y;
-          arr[2] = 0;
+          arr[2] = p.z;
           p.trailCount = Math.min(TRAIL_LEN, p.trailCount + 1);
           p.trail.geometry.setDrawRange(0, p.trailCount);
           posAttr(p).needsUpdate = true;
@@ -480,7 +495,7 @@ export function mount(container, { params, restore } = {}) {
     }
 
     if (selected) {
-      selRing.position.set(selected.x, selected.y, 0);
+      selRing.position.set(selected.x, selected.y, selected.z);
       selRing.scale.setScalar(Math.max(selected.radius * 2.8 + 0.4, 1.3));
     }
 
@@ -498,18 +513,8 @@ export function mount(container, { params, restore } = {}) {
   });
 
   /* ---------- Entrada: clic, selección y lanzamiento ---------- */
-  const raycaster = new THREE.Raycaster();
-  const ndc = new THREE.Vector2();
-  function planePoint(e) {
-    const rect = canvas.getBoundingClientRect();
-    ndc.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
-    raycaster.setFromCamera(ndc, camera);
-    return raycaster.intersectObject(plane)[0]?.point ?? null;
-  }
   function pickPlanet(e) {
-    const rect = canvas.getBoundingClientRect();
-    ndc.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
-    raycaster.setFromCamera(ndc, camera);
+    setRay(e);
     return raycaster.intersectObjects(planes(), true)[0]?.object.userData.planet ?? null;
   }
   const planes = () => planets.map((p) => p.mesh);
@@ -528,17 +533,23 @@ export function mount(container, { params, restore } = {}) {
 
   const LAUNCH_K = 1.4;
   let down = null;
-  let aim = null;
+  let aim = null; // { start: Vector3, q, through: Vector3, planet }
 
   canvas.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     down = { x: e.clientX, y: e.clientY, t: performance.now() };
     if (state.launch) {
-      // Lanzar: desde un cuerpo existente (se vuelve a lanzar) o desde un punto libre (cuerpo nuevo)
+      // Lanzar: desde un cuerpo existente (se vuelve a lanzar) o desde un punto libre (cuerpo nuevo).
+      // El arrastre se mide en el plano que se ve en pantalla.
       const existing = pickPlanet(e);
-      const pt = planePoint(e);
-      if (existing) aim = { x: existing.x, y: existing.y, planet: existing };
-      else if (pt) aim = { x: pt.x, y: pt.y, planet: null };
+      if (existing) {
+        const at = new THREE.Vector3(existing.x, existing.y, existing.z);
+        aim = { start: at, q: camera.quaternion.clone(), through: at, planet: existing };
+      } else {
+        const q = placementQuaternion();
+        const pt = planePoint(e, q);
+        if (pt) aim = { start: pt, q, through: ORIGIN, planet: null };
+      }
       if (aim) {
         canvas.setPointerCapture(e.pointerId);
         select(null);
@@ -547,37 +558,38 @@ export function mount(container, { params, restore } = {}) {
   });
   canvas.addEventListener('pointermove', (e) => {
     if (!aim) return;
-    const pt = planePoint(e);
+    const pt = planePoint(e, aim.q, aim.through);
     if (!pt) return;
-    const vx = (pt.x - aim.x) * LAUNCH_K;
-    const vy = (pt.y - aim.y) * LAUNCH_K;
-    dragLine.geometry.setFromPoints([new THREE.Vector3(aim.x, aim.y, 0), new THREE.Vector3(pt.x, pt.y, 0)]);
+    const v = pt.clone().sub(aim.start).multiplyScalar(LAUNCH_K);
+    dragLine.geometry.setFromPoints([aim.start, pt]);
     dragLine.visible = true;
-    const path = predictPath(world, aim.x, aim.y, vx, vy, 190);
+    const path = predictPath(world, aim.start.x, aim.start.y, aim.start.z, v.x, v.y, v.z, 190);
     const arr = aimGeo.attributes.position.array;
-    path.forEach(([x, y], i) => arr.set([x, y, 0], i * 3));
+    path.forEach((pt3, i) => arr.set(pt3, i * 3));
     aimGeo.setDrawRange(0, path.length);
     aimGeo.attributes.position.needsUpdate = true;
   });
   canvas.addEventListener('pointerup', (e) => {
     if (aim) {
-      const pt = planePoint(e);
+      const pt = planePoint(e, aim.q, aim.through);
       const start = aim;
       aim = null;
       dragLine.visible = false;
       aimGeo.setDrawRange(0, 0);
       down = null;
-      const dragged = pt && Math.hypot(pt.x - start.x, pt.y - start.y) > 0.8;
-      if (dragged && start.planet) {
-        const q = start.planet;
-        q.vx = (pt.x - start.x) * LAUNCH_K;
-        q.vy = (pt.y - start.y) * LAUNCH_K;
-        q.trailCount = 0;
-        q.trail.geometry.setDrawRange(0, 0);
-        blip(900, 0.2, 0.1);
-        toast(t('inter.relaunched'));
-      } else if (dragged) {
-        placeSelected(start.x, start.y, { vx: (pt.x - start.x) * LAUNCH_K, vy: (pt.y - start.y) * LAUNCH_K });
+      const dragged = pt && pt.distanceTo(start.start) > 0.8;
+      if (dragged) {
+        const v = pt.clone().sub(start.start).multiplyScalar(LAUNCH_K);
+        if (start.planet) {
+          const q = start.planet;
+          q.vx = v.x;
+          q.vy = v.y;
+          q.vz = v.z;
+          q.trailCount = 0;
+          q.trail.geometry.setDrawRange(0, 0);
+          blip(900, 0.2, 0.1);
+          toast(t('inter.relaunched'));
+        } else placeSelected(start.start, start.q, { vx: v.x, vy: v.y, vz: v.z });
       } else if (start.planet) select(start.planet);
       return;
     }
@@ -588,8 +600,9 @@ export function mount(container, { params, restore } = {}) {
     if (moved > 6 || !quick) return;
     const hit = pickPlanet(e);
     if (hit) return select(hit);
-    const pt = planePoint(e);
-    if (pt) placeSelected(pt.x, pt.y);
+    const q = placementQuaternion();
+    const pt = planePoint(e, q);
+    if (pt) placeSelected(pt, q);
   });
 
   function setLaunch(on) {
@@ -727,7 +740,7 @@ export function mount(container, { params, restore } = {}) {
 
   /* ---------- Guardar / cargar / compartir / captura ---------- */
   function serialize() {
-    return { star: state.star, mode: state.mode, planets: planets.map((p) => ({ tex: p.tex, radius: p.radius, spin: p.spin, a: p.a, b: p.b, angle: p.angle, speed: p.speed, x: p.x, y: p.y, vx: p.vx, vy: p.vy })) };
+    return { star: state.star, mode: state.mode, planets: planets.map((p) => ({ tex: p.tex, radius: p.radius, spin: p.spin, a: p.a, b: p.b, angle: p.angle, speed: p.speed, qx: p.q.x, qy: p.q.y, qz: p.q.z, qw: p.q.w, x: p.x, y: p.y, z: p.z, vx: p.vx, vy: p.vy, vz: p.vz })) };
   }
   function loadState(data, { silent = true } = {}) {
     clearAll();
@@ -737,15 +750,13 @@ export function mount(container, { params, restore } = {}) {
     guiState.mode = data.mode;
     world.bodies.length = 0;
     for (const row of data.planets) {
-      const p = makePlanet({ a: 20, b: 20, angle: 0, speed: 0.3, x: 20, y: 0, vx: 0, vy: 0, ...row });
+      const p = makePlanet({ a: 20, b: 20, angle: 0, speed: 0.3, x: 20, y: 0, z: 0, vx: 0, vy: 0, vz: 0, ...row });
       p.born = silent ? 1 : 0;
       p.orbit.visible = data.mode === 'fixed';
       p.trail.visible = data.mode === 'gravity' && state.trails;
       if (data.mode === 'fixed') {
         buildOrbit(p);
-        fixedPosition(p, tmp);
-        p.x = tmp.x;
-        p.y = tmp.y;
+        fixedPosition(p);
       }
     }
     starCtrl?.updateDisplay();
@@ -861,8 +872,7 @@ export function mount(container, { params, restore } = {}) {
       ringGeo.dispose();
       ringMat.map.dispose();
       ringMat.dispose();
-      Object.values(satGeos).forEach((g) => g.dispose());
-      Object.values(satMats).forEach((m) => m.dispose());
+      satKit.dispose();
       ringTex.dispose();
       disposeProceduralTextures();
       stage.dispose();

@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert';
-import { createWorld, circularVelocity, orbitSpeed, step, totalEnergy, massFromRadius, radiusFromMass, predictPath, SATELLITE_MASS } from '../client/src/physics.js';
+import { createWorld, circularVelocity, circularVelocity3, orbitSpeed, step, totalEnergy, massFromRadius, radiusFromMass, predictPath, SATELLITE_MASS } from '../client/src/physics.js';
 
 const body = (world, x, y, radius = 1, extra = {}) => {
-  const b = { x, y, radius, m: massFromRadius(radius), vx: 0, vy: 0, ...extra };
+  const b = { x, y, z: 0, radius, m: massFromRadius(radius), vx: 0, vy: 0, vz: 0, ...extra };
   world.bodies.push(b);
   return b;
 };
@@ -57,10 +57,10 @@ test('un cuerpo lanzado muy rápido escapa y se elimina', () => {
 test('predictPath devuelve una trayectoria que empieza en el punto de lanzamiento', () => {
   const w = createWorld();
   const v = circularVelocity(w, 25, 0);
-  const path = predictPath(w, 25, 0, v.vx, v.vy, 100);
-  assert.deepStrictEqual(path[0], [25, 0]);
+  const path = predictPath(w, 25, 0, 0, v.vx, v.vy, 0, 100);
+  assert.deepStrictEqual(path[0], [25, 0, 0]);
   assert.ok(path.length > 50);
-  for (const [x, y] of path) assert.ok(Math.abs(Math.hypot(x, y) - 25) < 1);
+  for (const [x, y, z] of path) assert.ok(Math.abs(Math.hypot(x, y, z) - 25) < 1);
 });
 
 test('un satélite colocado junto a un planeta queda ligado a él durante muchas órbitas', () => {
@@ -78,4 +78,48 @@ test('un satélite colocado junto a un planeta queda ligado a él durante muchas
   }
   assert.deepStrictEqual(events, [], 'no debe fusionarse ni escapar');
   assert.ok(maxD < 3.2, `distancia máxima ${maxD.toFixed(2)}`);
+});
+
+test('los cuerpos sin z funcionan como antes (z=0 por defecto)', () => {
+  const w = createWorld();
+  const b = { x: 20, y: 0, m: massFromRadius(1), radius: 1, ...circularVelocity(w, 20, 0) };
+  w.bodies.push(b);
+  for (let i = 0; i < 500; i++) step(w, 1 / 180);
+  assert.strictEqual(b.z, 0);
+  assert.strictEqual(b.vz, 0);
+});
+
+test('una órbita en un plano inclinado se mantiene plana y estable', () => {
+  const w = createWorld();
+  const n = { x: 0, y: -Math.sin(0.7), z: Math.cos(0.7) }; // plano inclinado 0,7 rad
+  const pos = { x: 22, y: 0, z: 0 };
+  const v = circularVelocity3(w, w.starMass, pos, n);
+  const b = body(w, pos.x, pos.y, 1, { z: pos.z, ...v });
+  const e0 = totalEnergy(w);
+  let maxOff = 0;
+  for (let i = 0; i < 20000; i++) {
+    step(w, 1 / 180);
+    maxOff = Math.max(maxOff, Math.abs(b.x * n.x + b.y * n.y + b.z * n.z)); // distancia al plano
+  }
+  assert.ok(maxOff < 1e-6, `se sale del plano: ${maxOff}`);
+  assert.ok(Math.abs(Math.hypot(b.x, b.y, b.z) - 22) < 0.5);
+  assert.ok(Math.abs((totalEnergy(w) - e0) / e0) < 1e-3);
+  assert.ok(Math.abs(b.z) > 1, 'debe tener componente fuera del plano XY');
+});
+
+test('circularVelocity3 en el plano XY coincide con circularVelocity', () => {
+  const w = createWorld();
+  const a = circularVelocity(w, 15, 5);
+  const b = circularVelocity3(w, w.starMass, { x: 15, y: 5, z: 0 }, { x: 0, y: 0, z: 1 });
+  assert.ok(Math.abs(a.vx - b.vx) < 1e-9 && Math.abs(a.vy - b.vy) < 1e-9 && Math.abs(b.vz) < 1e-12);
+});
+
+test('colisión 3D: dos cuerpos a distinta z se fusionan conservando el momento', () => {
+  const w = createWorld();
+  const a = body(w, 30, 0, 1, { z: 5, vz: 1 });
+  const b = body(w, 30, 0, 1, { z: 5.4, vz: -3 });
+  const pz = a.m * a.vz + b.m * b.vz;
+  step(w, 1e-6);
+  assert.strictEqual(w.bodies.length, 1);
+  assert.ok(Math.abs(w.bodies[0].m * w.bodies[0].vz - pz) < 1e-3);
 });

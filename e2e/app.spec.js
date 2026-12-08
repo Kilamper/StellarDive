@@ -109,10 +109,10 @@ test('Sistema Interactivo: elegir cuerpo del menú, satélite y relanzar uno exi
   const guiW = (await page.locator('.stellar-gui').boundingBox()).width;
   expect(Math.abs(menuW - guiW)).toBeLessThan(4);
 
+  await page.click('[data-act="pause"]'); // en pausa las posiciones no se mueven entre pasos del test
   await page.click('.body-item:has-text("Tierra")');
   await page.mouse.click(760, 330);
   await expect(count).toHaveText('1/40');
-  await page.click('[data-act="pause"]');
 
   await page.click('.body-item:has-text("Satélite")');
   await page.mouse.click(775, 335);
@@ -134,6 +134,25 @@ test('Sistema Interactivo: elegir cuerpo del menú, satélite y relanzar uno exi
   await page.mouse.move(450, 230, { steps: 4 });
   await page.mouse.up();
   await expect(count).toHaveText('3/40');
+});
+
+test('Sistema Interactivo: con la cámara girada el planeta se coloca en el plano visible', async ({ page }) => {
+  await page.goto('/#/interactive');
+  await skipLoader(page);
+  await page.mouse.click(800, 400); // vista cenital: plano base XY
+  await page.mouse.move(300, 200);
+  await page.mouse.down();
+  await page.mouse.move(300, 430, { steps: 10 }); // inclina la cámara
+  await page.mouse.up();
+  await page.mouse.click(930, 380);
+  await expect(page.locator('.toolbar-count')).toHaveText('2/40');
+  await page.click('.controller:has-text("Compartir") button');
+  await expect.poll(() => page.url()).toContain('?s=');
+  const code = new URL(page.url().replace('#', '')).search.split('s=')[1];
+  const planets = await page.evaluate(async (c) => (await import('/src/share.js')).decodeState(c).planets, code);
+  const tilt = (p) => Math.abs(p.qx) + Math.abs(p.qy) + Math.abs(p.qz);
+  expect(tilt(planets[0])).toBeLessThan(1e-6); // el primero quedó en el plano base
+  expect(tilt(planets[1])).toBeGreaterThan(0.2); // el segundo, en el plano girado
 });
 
 test('el cambio de idioma conserva el sistema creado', async ({ page }) => {

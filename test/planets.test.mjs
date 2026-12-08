@@ -7,6 +7,7 @@ import {
 } from '../client/src/planets_data.js';
 import { solar_system_textures, interactive_system_textures } from '../client/src/textures.js';
 import { PROCEDURAL_KEYS } from '../client/src/procedural.js';
+import { STARS } from '../client/src/physics.js';
 
 const regular = PLANETS.filter((p) => !p.dwarf);
 
@@ -68,4 +69,10 @@ test('cada textura referenciada existe en disco o es procedural', () => {
     if (b.texture.startsWith('proc:')) assert.ok(PROCEDURAL_KEYS.includes(b.texture.slice(5)), `paleta de ${b.id}`);
     else assert.ok(solar_system_textures[b.texture], `textura de ${b.id}`);
   }
+});
+
+test('cada tipo de estrella distinta del Sol tiene su propia textura procedural', () => {
+  assert.strictEqual(STARS.sun.tex, null);
+  for (const key of ['red', 'blue']) assert.ok(PROCEDURAL_KEYS.includes(STARS[key].tex), `textura de la estrella ${key}`);
+  assert.notStrictEqual(STARS.red.tex, STARS.blue.tex);
 });
