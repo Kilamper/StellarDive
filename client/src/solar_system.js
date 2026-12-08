@@ -540,7 +540,7 @@ export function mount(container, { restore } = {}) {
 
   function focusRadius() {
     if (focus.key === 'sun') return SUN.radius;
-    if (focus.key === 'comet') return 1.2;
+    if (focus.key === 'comet') return 2;
     const b = bodies[focus.key];
     return b.def.radius * b.k;
   }
@@ -562,6 +562,12 @@ export function mount(container, { restore } = {}) {
     const r = focusRadius();
     focus.key === 'comet' ? cometBody.getWorldPosition(focusPos) : focusPos.copy(bodies[focus.key].pivot.position);
     const side = state.frontView ? -1 : 1;
+    if (focus.key === 'comet') {
+      // Vista lateral: la cola apunta lejos del Sol y se ve completa de perfil
+      desired.set(-focusPos.z, 0, focusPos.x).normalize().multiplyScalar(18 * -side);
+      desired.y = 5;
+      return desired;
+    }
     desired.set(focusPos.x, 0, focusPos.z).normalize().multiplyScalar(side * (r * 4.2 + (state.realScale ? 0.4 : 3)));
     desired.y = r * 1.2 + (state.realScale ? 0.1 : 1);
     return desired;
