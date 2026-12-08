@@ -71,7 +71,7 @@ const tailFragment = /* glsl */ `
   varying float vA;
   void main() {
     float d = length(gl_PointCoord - 0.5);
-    float a = smoothstep(0.5, 0.0, d) * vA * 0.7;
+    float a = smoothstep(0.5, 0.0, d) * vA * 0.5;
     gl_FragColor = vec4(0.62, 0.82, 1.0, a);
   }
 `;
@@ -333,9 +333,25 @@ export function mount(container, { restore } = {}) {
   scene.add(cometPlane);
   const cometBody = new THREE.Group();
   cometPlane.add(cometBody);
-  const nucleus = new THREE.Mesh(new THREE.IcosahedronGeometry(COMET.radius, 1), new THREE.MeshPhongMaterial({ color: 0x8c8780, flatShading: true }));
+  // Núcleo: esfera suave deformada (forma de patata) con textura y relieve procedurales
+  const nucleusGeo = new THREE.SphereGeometry(COMET.radius, profile.seg(48), profile.seg(32));
+  {
+    const pos = nucleusGeo.attributes.position;
+    const v = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).normalize();
+      const bump = 0.12 * Math.sin(v.x * 4.1 + 1.3) * Math.sin(v.y * 3.7 + 0.4) + 0.07 * Math.sin(v.z * 7.3 + v.x * 5.1) + 0.04 * Math.sin(v.y * 12.9 + v.z * 9.7);
+      v.multiplyScalar(COMET.radius * (1 + bump));
+      v.x *= 1.35; // alargado
+      v.y *= 0.85;
+      pos.setXYZ(i, v.x, v.y, v.z);
+    }
+    nucleusGeo.computeVertexNormals();
+  }
+  const cometTex = proceduralTexture('comet', 512);
+  const nucleus = new THREE.Mesh(nucleusGeo, new THREE.MeshPhongMaterial({ map: cometTex, bumpMap: cometTex, bumpScale: 2.5, shininess: 2 }));
   const cometGlow = createGlow(0x6f9fd0, 2.4);
-  cometGlow.material.opacity = 0.45;
+  cometGlow.material.opacity = 0.25;
   const cometHit = new THREE.Mesh(new THREE.SphereGeometry(2, 8, 6), new THREE.MeshBasicMaterial({ visible: false }));
   cometBody.add(nucleus, cometGlow, cometHit);
   pickables.push(cometHit);
