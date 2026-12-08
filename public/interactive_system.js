@@ -1,244 +1,280 @@
-import * as THREE from "three";
-import { OrbitControls } from "three/examples/jsm/controls/OrbitControls";
-import { showLoadingScreen } from "./loading_screen.js";
-import { interactive_system_textures as textures } from "./textures.js";
-import { loadBackground } from "./background.js";
+import * as THREE from 'three';
+import { createStage, createTextureLoader, createGlow } from './common.js';
+import { showLoadingScreen } from './loading_screen.js';
+import { interactive_system_textures as TEX } from './textures.js';
 
-let scene;
-let camera;
-let info;
-let renderer;
-let objetos = [];
-let star,
-  Planets = [],
-  Moons = [];
-let t0 = 0;
-let accglobal = 0.001;
-let timestamp;
-const sun_texture = 'https://cdn.glitch.global/817ee296-207d-45b4-895a-5c13ffc0dcdc/sun.jpg';
+const MAX_PLANETS = 40;
+const SUN_RADIUS = 4;
+const MAX_ORBIT = 140;
 
-let grid, perfil, plano;
-const MAX_POINTS = 500;
-let raycaster;
-let npuntos;
+const rand = (min, max) => Math.random() * (max - min) + min;
 
-const contentContainer = document.getElementById("content-container");
+/* ---------- Texturas procedurales de planetas ficticios ---------- */
+const PALETTES = [
+  { name: 'lava', stops: ['#1a0500', '#6b1a00', '#ff5a00', '#ffd27a'], bands: 0.2 },
+  { name: 'hielo', stops: ['#1b3b5a', '#6fb3d9', '#d8f1ff', '#ffffff'], bands: 0.1 },
+  { name: 'desierto', stops: ['#4a2a12', '#9c5b2a', '#d9a066', '#f4d9a8'], bands: 0.35 },
+  { name: 'tóxico', stops: ['#0e2a12', '#2f7a2a', '#9ad03a', '#e4f58a'], bands: 0.5 },
+  { name: 'gaseoso', stops: ['#2a1245', '#6a3fa8', '#c08cf0', '#f2d9ff'], bands: 0.9 },
+];
 
-init();
-animate();
+function hash(x, y, seed) {
+  let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1442695041);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
 
-function init() {
-  // Crear info div
-  info = document.createElement("div");
-  info.style.position = "absolute";
-  info.style.top = "60px";
-  info.style.width = "100%";
-  info.style.textAlign = "center";
-  info.style.color = "#fff";
-  info.style.fontWeight = "bold";
-  info.style.fontSize = "18px";
-  info.style.backgroundColor = "transparent";
-  info.style.fontFamily = "Monospace";
-  info.innerHTML = "Interactive System";
-  contentContainer.appendChild(info);
-  
-  showLoadingScreen();
-  
-  scene = new THREE.Scene();
-  camera = new THREE.PerspectiveCamera(
-    75,
-    window.innerWidth / window.innerHeight,
-    0.1,
-    1000
+// Ruido de valor periódico en x (para que la textura cierre sin costura)
+function noise(u, v, period, seed) {
+  const x = u * period;
+  const y = v * period * 0.5;
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  const fx = x - x0;
+  const fy = y - y0;
+  const sx = fx * fx * (3 - 2 * fx);
+  const sy = fy * fy * (3 - 2 * fy);
+  const px = (i) => ((i % period) + period) % period;
+  const a = hash(px(x0), y0, seed);
+  const b = hash(px(x0 + 1), y0, seed);
+  const c = hash(px(x0), y0 + 1, seed);
+  const d = hash(px(x0 + 1), y0 + 1, seed);
+  return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
+}
+
+function paletteColor(stops, t) {
+  const n = stops.length - 1;
+  const i = Math.min(n - 1, Math.floor(t * n));
+  const f = t * n - i;
+  const c1 = new THREE.Color(stops[i]);
+  const c2 = new THREE.Color(stops[i + 1]);
+  return c1.lerp(c2, f);
+}
+
+function makeProceduralTexture(palette, seed) {
+  const W = 512;
+  const H = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  const img = ctx.createImageData(W, H);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const u = x / W;
+      const v = y / H;
+      let n = 0;
+      let amp = 0.5;
+      let per = 4;
+      for (let o = 0; o < 4; o++) {
+        n += amp * noise(u, v, per, seed + o);
+        amp *= 0.5;
+        per *= 2;
+      }
+      const band = 0.5 + 0.5 * Math.sin(v * Math.PI * 14 + n * 6);
+      const t = Math.min(1, Math.max(0, n * (1 - palette.bands) + band * palette.bands * 0.9));
+      const c = paletteColor(palette.stops, t);
+      const i = (y * W + x) * 4;
+      img.data[i] = c.r * 255;
+      img.data[i + 1] = c.g * 255;
+      img.data[i + 2] = c.b * 255;
+      img.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function mount(container) {
+  const manager = new THREE.LoadingManager();
+  const stage = createStage(container, { fov: 60, position: [0, 0, 55], minDistance: 8, maxDistance: 260 });
+  const { scene, camera, renderer } = stage;
+  const load = createTextureLoader(manager, renderer);
+
+  // Sol
+  const sun = new THREE.Mesh(
+    new THREE.SphereGeometry(SUN_RADIUS, 64, 48),
+    new THREE.MeshBasicMaterial({ map: load(TEX.sun) })
   );
-  camera.position.set(0, 0, 40);
+  scene.add(sun);
+  sun.add(createGlow(0xffb347, SUN_RADIUS * 5.5), createGlow(0xff7a1a, SUN_RADIUS * 10));
+  scene.add(new THREE.AmbientLight(0xffffff, 0.15));
+  scene.add(new THREE.PointLight(0xffffff, 2.2, 0, 0));
 
-  renderer = new THREE.WebGLRenderer();
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  contentContainer.appendChild(renderer.domElement);
-  
-  // Create star background using shaders
-  const backgroundScene = new THREE.Scene();
-  const backgroundCamera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
-  backgroundScene.add(loadBackground());
+  // Plano invisible z=0 para intersectar los clics
+  const plane = new THREE.Mesh(new THREE.PlaneGeometry(1000, 1000), new THREE.MeshBasicMaterial({ visible: false }));
+  scene.add(plane);
 
-  const renderTarget = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight);
-  renderer.setRenderTarget(renderTarget);
-  renderer.render(backgroundScene, backgroundCamera);
-  renderer.setRenderTarget(null);
+  // Texturas de planetas reales cargadas una sola vez, procedurales bajo demanda
+  const realTextures = TEX.planets.map((url) => load(url));
+  const proceduralCache = [];
+  function pickTexture() {
+    const total = realTextures.length + PALETTES.length;
+    const i = Math.floor(Math.random() * total);
+    if (i < realTextures.length) return realTextures[i];
+    const k = i - realTextures.length;
+    return (proceduralCache[k] ||= makeProceduralTexture(PALETTES[k], 11 + k * 7));
+  }
 
-  scene.background = renderTarget.texture;
+  const planets = [];
+  const sphereGeo = new THREE.SphereGeometry(1, 40, 28); // compartida; se escala por planeta
+  let paused = false;
 
-  let camcontrols = new OrbitControls(camera, renderer.domElement);
+  function addPlanet(px, py) {
+    if (planets.length >= MAX_PLANETS) {
+      removePlanet(planets[0]); // reemplaza al más antiguo
+    }
+    const radius = rand(0.6, 2.4);
+    const k = rand(0.6, 1); // relación entre semiejes
+    // Semieje mayor 'a' tal que el punto clicado pertenece a la elipse
+    let a = Math.sqrt(px * px + (py / k) ** 2);
+    const minA = SUN_RADIUS + radius + 3;
+    if (a < minA) a = minA;
+    if (a > MAX_ORBIT) return false;
+    const b = a * k;
+    const angle = Math.atan2(py / k, px);
 
-  //Creo un plano en z=0 que no muestro para la intersección
-  let geometryp = new THREE.PlaneGeometry(400, 400);
-  let materialp = new THREE.MeshBasicMaterial({
-    color: 0xffffff,
-    side: THREE.DoubleSide,
-  });
-  plano = new THREE.Mesh(geometryp, materialp);
-  plano.visible = false;
-  scene.add(plano);
+    const mesh = new THREE.Mesh(sphereGeo, new THREE.MeshPhongMaterial({ map: pickTexture(), shininess: 5 }));
+    mesh.scale.setScalar(0.001);
+    scene.add(mesh);
 
-  //Rayo para intersección
-  raycaster = new THREE.Raycaster();
-  
-  Star(4, sun_texture);
-
-  //Polilínea dinámica prealojada ver https://threejs.org/docs/#manual/en/introduction/How-to-update-things
-  let geometry = new THREE.BufferGeometry();
-  // Tres valores por vértice
-  let positions = new Float32Array(MAX_POINTS * 3);
-  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-
-  //Rango a dibujar
-  npuntos = 0;
-  geometry.setDrawRange(0, npuntos);
-  let material = new THREE.LineBasicMaterial({ color: 0xff0000 });
-  perfil = new THREE.Line(geometry, material);
-  //Añade al grafo de escena
-  scene.add(perfil);
-
-  //Manejador de eventos
-  document.addEventListener("mousedown", onDocumentMouseDown);
-  
-  createFooter();
-  
-  t0 = Date.now();
-}
-
-function createFooter() {
-  // Crear el div principal que contendrá el título y los botones
-  const mainContainer = document.createElement('div');
-  mainContainer.style.position = 'absolute';
-  mainContainer.style.left = '50%';
-  mainContainer.style.transform = 'translateX(-50%)';
-  mainContainer.style.bottom = '40px'; // Ajusta la distancia desde la parte inferior
-  mainContainer.style.textAlign = 'center'; // Centra el contenido
-
-  // Crear el título y aplicarle estilos
-  const title = document.createElement('h2');
-  title.innerText = 'Pulsa en pantalla para agregar planetas';
-  title.style.color = '#fff'; // Ajusta el color del texto del título
-  title.style.marginBottom = '10px'; // Espacio entre el título y los botones
-  title.style.fontFamily = "Monospace";
-  title.style.fontSize = "18px";
-  mainContainer.appendChild(title);
-
-  // Añadir el contenedor principal al body
-  contentContainer.append(mainContainer);
-}
-
-function onDocumentMouseDown(event) {
-  //Conversión coordenadas del puntero
-  const mouse = {
-    x: (event.clientX / renderer.domElement.clientWidth) * 2 - 1,
-    y: -(event.clientY / renderer.domElement.clientHeight) * 2 + 1,
-  };
-
-  //Intersección, define rayo
-  raycaster.setFromCamera(mouse, camera);
-  
-  let radio = getRandom(0.5, 2.5);
-  let speed = getRandom(-0.1, -0.001);
-  let rotation = getRandom(0.001, 0.1);
-  let f1 = getRandom(1, 2);
-  let f2 = getRandom(1, 2);
-  
-  const keys = Object.keys(textures);
-  let randomKey = keys[Math.floor(Math.random() * keys.length)];
-
-  // Intersecta
-  const intersects = raycaster.intersectObject(plano);
-  // ¿Hay alguna intersección?
-  if (intersects.length > 0) {
-    //Añade vértice a la pòlilínea
-    Planet(
-      intersects[0].point.x,
-      intersects[0].point.y,
-      intersects[0].point.z,
-      radio, speed, rotation,
-      textures[randomKey],
-      f1, f2,
+    const pts = [];
+    for (let i = 0; i < 96; i++) {
+      const t = (i / 96) * Math.PI * 2;
+      pts.push(new THREE.Vector3(a * Math.cos(t), b * Math.sin(t), 0));
+    }
+    const orbit = new THREE.LineLoop(
+      new THREE.BufferGeometry().setFromPoints(pts),
+      new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.3 })
     );
-  }
-}
+    scene.add(orbit);
 
-function getRandom(min, max) {
-    return Math.random() * (max - min) + min;
-}
-
-function Star(rad, tex) {
-  let geometry = new THREE.SphereGeometry(rad, 20, 20);
-  //Cargar textura del sol
-  const loader = new THREE.TextureLoader();
-  const texture = loader.load(tex);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  let material = new THREE.MeshBasicMaterial({ map: texture });
-  star = new THREE.Mesh(geometry, material);
-  scene.add(star);
-}
-
-function Planet(px, py, pz, radio, vel, rot, tex, f1, f2) {
-  let geometry = new THREE.SphereBufferGeometry(radio, 20, 20);
-  const loader = new THREE.TextureLoader();
-  const texture = loader.load(tex);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  let material = new THREE.MeshBasicMaterial({ map: texture });
-
-  let planet = new THREE.Mesh(geometry, material);
-  
-  // Posición inicial del planeta
-  planet.position.set(px, py, pz);
-  
-  // Calcular la distancia radial del planeta al origen
-  planet.userData.dist = Math.sqrt(px/f1 * px/f1 + py/f2 * py/f2);  // Distancia del planeta al Sol
-  planet.userData.angle = Math.atan2(py, px);  // Ángulo inicial del planeta
-  planet.userData.speed = vel;  // Velocidad angular
-  planet.userData.rotate = rot;
-  planet.userData.f1 = f1;
-  planet.userData.f2 = f2;
-
-  Planets.push(planet);
-  scene.add(planet);
-  
-  //Dibuja trayectoria, con
-  let curve = new THREE.EllipseCurve(
-    0,
-    0, // centro
-    planet.userData.dist * f1,
-    planet.userData.dist * f2 // radios elipse
-  );
-  //Crea geometría
-  let points = curve.getPoints(50);
-  let geome = new THREE.BufferGeometry().setFromPoints(points);
-  let mate = new THREE.LineBasicMaterial({ color: 0xffffff });
-  // Objeto
-  let orbita = new THREE.Line(geome, mate);
-  scene.add(orbita);
-}
-
-//Bucle de animación
-function animate() {
-  timestamp = (Date.now() - t0) * accglobal;
-  
-  requestAnimationFrame(animate);
-
-  star.rotation.y += 0.0015;
-
-  // Modifica rotación y posición de todos los planetas
-  for (let object of Planets) {
-    // Rotación propia del planeta
-    object.rotation.y += object.userData.rotate;
-
-    // Movimiento orbital alrededor del sol
-    object.userData.angle += object.userData.speed; // Actualiza el ángulo según la velocidad
-    
-    // Calcula la nueva posición en función del ángulo y la distancia radial (coordenadas polares)
-    object.position.x = object.userData.dist * object.userData.f1 * Math.cos(object.userData.angle);
-    object.position.y = object.userData.dist * object.userData.f2 * Math.sin(object.userData.angle);
+    const p = {
+      mesh,
+      orbit,
+      a,
+      b,
+      angle,
+      radius,
+      speed: 0.9 * Math.pow(12 / a, 1.2) * (Math.random() < 0.15 ? -1 : 1),
+      spin: rand(0.3, 2.2),
+      born: 0,
+    };
+    planets.push(p);
+    updateCount();
+    return true;
   }
 
-  renderer.render(scene, camera);
+  function removePlanet(p) {
+    const i = planets.indexOf(p);
+    if (i < 0) return;
+    planets.splice(i, 1);
+    scene.remove(p.mesh, p.orbit);
+    p.mesh.material.dispose();
+    p.orbit.geometry.dispose();
+    p.orbit.material.dispose();
+    updateCount();
+  }
+
+  stage.onUpdate((dt) => {
+    const sdt = paused ? 0 : dt;
+    sun.rotation.y += 0.1 * sdt;
+    for (const p of planets) {
+      p.born = Math.min(1, p.born + dt * 2.5);
+      const ease = 1 - Math.pow(1 - p.born, 3);
+      p.mesh.scale.setScalar(Math.max(0.001, p.radius * ease));
+      p.angle += p.speed * sdt;
+      p.mesh.position.set(p.a * Math.cos(p.angle), p.b * Math.sin(p.angle), 0);
+      p.mesh.rotation.y += p.spin * sdt;
+    }
+  });
+
+  /* ---------- Entrada: clic (no arrastre) con pointer events ---------- */
+  const raycaster = new THREE.Raycaster();
+  const canvas = renderer.domElement;
+  let down = null;
+  canvas.addEventListener('pointerdown', (e) => (down = { x: e.clientX, y: e.clientY, t: performance.now() }));
+  canvas.addEventListener('pointerup', (e) => {
+    if (!down) return;
+    const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+    const quick = performance.now() - down.t < 500;
+    down = null;
+    if (moved > 6 || !quick) return;
+    const rect = canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+    raycaster.setFromCamera(ndc, camera);
+    const hit = raycaster.intersectObject(plane)[0];
+    if (hit) addPlanet(hit.point.x, hit.point.y);
+  });
+
+  /* ---------- Barra de herramientas ---------- */
+  const toolbar = document.createElement('div');
+  toolbar.className = 'toolbar';
+  toolbar.innerHTML = `
+    <p class="toolbar-title">Pulsa en pantalla para agregar planetas</p>
+    <div class="toolbar-actions">
+      <button type="button" class="btn btn-sm" data-act="random">Planeta aleatorio</button>
+      <button type="button" class="btn btn-sm" data-act="undo">Deshacer</button>
+      <button type="button" class="btn btn-sm" data-act="clear">Limpiar</button>
+      <button type="button" class="btn btn-sm" data-act="pause" aria-pressed="false">Pausa</button>
+      <span class="toolbar-count" aria-live="polite"></span>
+    </div>`;
+  container.appendChild(toolbar);
+  const countEl = toolbar.querySelector('.toolbar-count');
+  const undoBtn = toolbar.querySelector('[data-act="undo"]');
+  const clearBtn = toolbar.querySelector('[data-act="clear"]');
+  function updateCount() {
+    countEl.textContent = `${planets.length}/${MAX_PLANETS}`;
+    undoBtn.disabled = clearBtn.disabled = planets.length === 0;
+  }
+  updateCount();
+
+  function doAction(act) {
+    if (act === 'random') {
+      for (let i = 0; i < 20 && !addPlanet(...randomPoint()); i++); // reintenta si cae fuera de rango
+    } else if (act === 'undo') {
+      if (planets.length) removePlanet(planets[planets.length - 1]);
+    } else if (act === 'clear') {
+      [...planets].forEach(removePlanet);
+    } else if (act === 'pause') {
+      paused = !paused;
+      toolbar.querySelector('[data-act="pause"]').setAttribute('aria-pressed', String(paused));
+      toolbar.querySelector('[data-act="pause"]').textContent = paused ? 'Reanudar' : 'Pausa';
+    }
+  }
+  function randomPoint() {
+    const r = rand(SUN_RADIUS + 6, 60);
+    const t = rand(0, Math.PI * 2);
+    return [r * Math.cos(t), r * Math.sin(t)];
+  }
+  toolbar.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-act]');
+    if (btn) doAction(btn.dataset.act);
+  });
+
+  function onKey(e) {
+    if (e.code === 'Space') {
+      e.preventDefault();
+      doAction('pause');
+    } else if (e.key === 'z' && (e.ctrlKey || e.metaKey)) {
+      doAction('undo');
+    }
+  }
+  window.addEventListener('keydown', onKey);
+
+  const loader = showLoadingScreen(container, manager);
+
+  return {
+    hint: 'Clic para crear un planeta · arrastra para girar · rueda para acercar · Espacio pausa',
+    dispose() {
+      window.removeEventListener('keydown', onKey);
+      loader.hide();
+      toolbar.remove();
+      sphereGeo.dispose();
+      proceduralCache.forEach((t) => t.dispose());
+      stage.dispose();
+    },
+  };
 }

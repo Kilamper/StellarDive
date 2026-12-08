@@ -83,3 +83,16 @@ El proyecto está compuesto por varios módulos, cada uno responsable de diferen
 - **`textures.js`**: Contiene las texturas utilizadas para el espacio, el sol, los planetas y otros objetos.
 
 - **`background.js`**: Genera el patrón de estrellas para el fondo de la aplicación usando vertex shader y fragment shader.
+
+## 4. Desarrollo
+
+```bash
+npm install
+npm start      # http://localhost:3000 (usa PORT si está definido)
+npm test       # servidor, datos planetarios y texturas
+```
+
+- Three.js se sirve localmente desde `node_modules` (`/vendor/three`); no hay dependencias de CDN.
+- Texturas en `public/textures/` (Solar System Scope, CC BY 4.0; mapa especular de la Tierra de los ejemplos de three.js, MIT).
+- Navegación por hash: `#/` menú, `#/solar`, `#/interactive`. `Esc` vuelve al menú, `Espacio` pausa, `1-9` selecciona astro.
+- `common.js` agrupa renderer, cámara, controles, fondo estelar, resize y `dispose`; `planets_data.js` contiene los datos orbitales.

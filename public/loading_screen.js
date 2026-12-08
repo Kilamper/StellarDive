@@ -1,133 +1,131 @@
-import * as THREE from "three";
+import * as THREE from 'three';
 
-let scene, renderer, camera, plane, hyperspaceMaterial, timeoutId, audioElement;
+/**
+ * Pantalla de carga con salto hiperespacial (shader).
+ * Se cierra cuando el LoadingManager termina (y pasó el tiempo mínimo) o al saltarla.
+ * Devuelve { hide, done }.
+ */
+export function showLoadingScreen(container, manager, { minMs = 1800 } = {}) {
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const minTime = reduceMotion ? 300 : minMs;
 
-export function showLoadingScreen() {
-  const contentContainer = document.getElementById("content-container");
+  const overlay = document.createElement('div');
+  overlay.className = 'loader';
+  overlay.setAttribute('role', 'status');
+  overlay.setAttribute('aria-live', 'polite');
+  overlay.innerHTML = `
+    <div class="loader-panel">
+      <p class="loader-title">Saltando al hiperespacio…</p>
+      <div class="loader-bar"><span></span></div>
+      <p class="loader-text">Cargando 0%</p>
+      <button type="button" class="btn btn-ghost loader-skip">Saltar</button>
+    </div>`;
+  const bar = overlay.querySelector('.loader-bar span');
+  const text = overlay.querySelector('.loader-text');
+  const skip = overlay.querySelector('.loader-skip');
 
-  // Create the scene
-  scene = new THREE.Scene();
+  const renderer = new THREE.WebGLRenderer({ alpha: false, antialias: false });
+  renderer.setPixelRatio(1);
+  renderer.domElement.className = 'loader-canvas';
+  overlay.prepend(renderer.domElement);
+  container.appendChild(overlay);
 
-  // Create the camera
-  camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
-  camera.position.z = 1; // Move the camera closer to cover the screen
-
-  // Create the renderer
-  renderer = new THREE.WebGLRenderer({ alpha: true }); // Allows transparency
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  contentContainer.appendChild(renderer.domElement);
-
-  // Create and configure the hyperspace animation
-  createShaderPlane();
-
-  // Play hyperspace audio
-  playHyperspaceAudio();
-
-  // Start the animation loop
-  animate();
-
-  // Set a 5-second timeout to hide the loading screen
-  timeoutId = setTimeout(hideLoadingScreen, 5000);
-}
-
-function createShaderPlane() {
-  const aspectRatio = window.innerWidth / window.innerHeight;
-  const geometry = new THREE.PlaneGeometry(aspectRatio * 2, 2);
-
-  // Define the hyperspace shader material
-  hyperspaceMaterial = new THREE.ShaderMaterial({
-    vertexShader: `
-      varying vec2 vUV;
+  const scene = new THREE.Scene();
+  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const material = new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 }, uAspect: { value: 1 }, uCalm: { value: reduceMotion ? 1 : 0 } },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
+    `,
+    fragmentShader: /* glsl */ `
       uniform float uTime;
-
+      uniform float uAspect;
+      uniform float uCalm;
+      varying vec2 vUv;
       void main() {
-          vUV = uv;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        vec2 uv = (vUv - 0.5) * vec2(uAspect, 1.0);
+        float r = length(uv);
+        float a = atan(uv.y, uv.x);
+        float speed = mix(14.0, 1.0, uCalm);
+        float streaks = abs(sin(a * 40.0 - uTime * speed * 0.15)) / (r * 2.0 + 0.1);
+        streaks *= 0.5 + 0.5 * sin(a * 13.0 + uTime * speed * 0.4 + r * 20.0);
+        float flash = exp(-r * r * 50.0) * (0.6 + 0.4 * sin(uTime * 8.0));
+        vec3 col = vec3(0.55, 0.78, 1.0) * streaks * 0.9 + vec3(flash);
+        col *= exp(-r * 3.2);
+        gl_FragColor = vec4(col, 1.0);
       }
     `,
-    fragmentShader: `
-      varying vec2 vUV;
-      uniform float uTime;
-
-      void main() {
-          vec2 uv = vUV - vec2(0.5); // Center the UV coordinates
-          float radius = length(uv);
-
-          // Generate radial star streaks
-          float angle = atan(uv.y, uv.x);
-          float streaks = abs(sin(angle * 40.0 - uTime * 15.0)) / (radius * 2.0 + 0.1);
-
-          // Central flash effect
-          float flash = exp(-pow(radius, 2.0) * 50.0) * sin(uTime * 8.0);
-
-          // Combine effects: streaks and flash
-          vec3 color = vec3(streaks * 0.9 + flash);
-
-          // Fade out toward the edges
-          color *= exp(-radius * 4.0);
-
-          gl_FragColor = vec4(color, 1.0);
-      }
-    `,
-    uniforms: {
-      uTime: { value: 0.0 }, // Uniform for animation time
-    },
-    transparent: true,
   });
+  scene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material));
 
-  // Create the plane mesh with the shader material
-  plane = new THREE.Mesh(geometry, hyperspaceMaterial);
-  scene.add(plane);
-}
+  function resize() {
+    const w = container.clientWidth || window.innerWidth;
+    const h = container.clientHeight || window.innerHeight;
+    renderer.setSize(w, h, false);
+    material.uniforms.uAspect.value = w / h;
+  }
+  const ro = new ResizeObserver(resize);
+  ro.observe(container);
+  resize();
 
-function animate() {
-  requestAnimationFrame(animate);
+  const start = performance.now();
+  let raf = 0;
+  let hidden = false;
+  let loaded = false;
+  let resolveDone;
+  const done = new Promise((res) => (resolveDone = res));
 
-  // Update the time uniform for the shader
-  if (hyperspaceMaterial) {
-    hyperspaceMaterial.uniforms.uTime.value += 0.01;
+  function frame() {
+    raf = requestAnimationFrame(frame);
+    material.uniforms.uTime.value = (performance.now() - start) / 1000;
+    renderer.render(scene, camera);
+  }
+  raf = requestAnimationFrame(frame);
+
+  function hide() {
+    if (hidden) return;
+    hidden = true;
+    cancelAnimationFrame(raf);
+    ro.disconnect();
+    window.removeEventListener('keydown', onKey);
+    overlay.classList.add('is-hiding');
+    const finish = () => {
+      overlay.remove();
+      material.dispose();
+      scene.children[0].geometry.dispose();
+      renderer.dispose();
+      renderer.forceContextLoss();
+      resolveDone();
+    };
+    overlay.addEventListener('transitionend', finish, { once: true });
+    setTimeout(finish, 800); // red de seguridad
   }
 
-  renderer.render(scene, camera); // Render the scene
-}
-
-function playHyperspaceAudio() {
-  // Create an audio element and play the file
-  audioElement = new Audio('https://cdn.glitch.global/7518ee42-8a3c-4c51-a8fe-c96b97634258/hyperspace_sound.mp3?v=1732147357854');
-  audioElement.volume = 0.7; // Adjust volume as needed
-  audioElement.play().catch((error) => {
-    console.error("Audio playback failed:", error);
-  });
-}
-
-export function hideLoadingScreen() {
-  // Clear the timeout if it hasn't triggered yet
-  if (timeoutId) {
-    clearTimeout(timeoutId);
-    timeoutId = null;
+  function tryHide() {
+    if (!loaded) return;
+    const wait = Math.max(0, minTime - (performance.now() - start));
+    setTimeout(hide, wait);
   }
 
-  // Stop and clean up the audio
-  if (audioElement) {
-    audioElement.pause();
-    audioElement.src = ""; // Free memory
-    audioElement = null;
+  function onKey(e) {
+    if (e.key === 'Enter') hide();
   }
+  window.addEventListener('keydown', onKey);
+  skip.addEventListener('click', hide);
+  skip.focus({ preventScroll: true });
 
-  // Remove the renderer
-  if (renderer) {
-    renderer.dispose(); // Free WebGL context
-    const parent = renderer.domElement.parentNode;
-    if (parent) parent.removeChild(renderer.domElement);
-  }
+  manager.onProgress = (_url, loadedItems, total) => {
+    const pct = total ? Math.round((loadedItems / total) * 100) : 100;
+    bar.style.width = pct + '%';
+    text.textContent = `Cargando ${pct}%`;
+  };
+  manager.onLoad = () => {
+    bar.style.width = '100%';
+    text.textContent = 'Listo';
+    loaded = true;
+    tryHide();
+  };
 
-  // Clean up the shader material and scene
-  if (scene) {
-    scene.remove(plane);
-    if (plane) {
-      plane.geometry.dispose();
-      if (plane.material) plane.material.dispose();
-      plane = null; // Prevent memory leaks
-    }
-  }
+  return { hide, done };
 }

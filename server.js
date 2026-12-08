@@ -1,22 +1,30 @@
-// server.js
-// where your node app starts
+const path = require('path');
+const express = require('express');
+const compression = require('compression');
 
-// init project
-var express = require('express');
-var app = express();
+function createApp() {
+  const app = express();
+  app.disable('x-powered-by');
+  app.use(compression());
 
-// we've started you off with Express, 
-// but feel free to use whatever libs or frameworks you'd like through `package.json`.
+  // Three.js servido localmente (sin depender de CDNs)
+  app.use('/vendor/three', express.static(path.join(__dirname, 'node_modules/three'), { maxAge: '7d' }));
+  app.use('/textures', express.static(path.join(__dirname, 'public/textures'), { maxAge: '30d', immutable: true }));
+  app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1h' }));
 
-// http://expressjs.com/en/starter/static-files.html
-app.use(express.static('public'));
+  app.get('/', (req, res) => {
+    res.sendFile(path.join(__dirname, 'views/index.html'));
+  });
 
-// http://expressjs.com/en/starter/basic-routing.html
-app.get("/", function (request, response) {
-  response.sendFile(__dirname + '/views/index.html');
-});
+  app.use((req, res) => res.status(404).type('text').send('No encontrado'));
+  return app;
+}
 
-// listen for requests :)
-var listener = app.listen(process.env.PORT, function () {
-  console.log('Your app is listening on port ' + listener.address().port);
-});
+module.exports = { createApp };
+
+if (require.main === module) {
+  const port = Number(process.env.PORT) || 3000;
+  const server = createApp().listen(port, () => {
+    console.log(`StellarDive escuchando en http://localhost:${server.address().port}`);
+  });
+}

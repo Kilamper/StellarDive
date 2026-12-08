@@ -1,31 +1,27 @@
+// Texturas locales (public/textures). Fuente: Solar System Scope (CC BY 4.0)
+// y ejemplos de three.js (MIT).
+const T = '/textures/';
+
 export const solar_system_textures = {
-  space: 'https://cdn.glitch.global/817ee296-207d-45b4-895a-5c13ffc0dcdc/space.jpg',
-  sun: 'https://cdn.glitch.global/817ee296-207d-45b4-895a-5c13ffc0dcdc/sun.jpg',
-  mercury: 'https://cdn.glitch.global/817ee296-207d-45b4-895a-5c13ffc0dcdc/mercury.jpg',
-  venus: 'https://cdn.glitch.global/817ee296-207d-45b4-895a-5c13ffc0dcdc/venus.jpg',
-  earth: 'https://cdn.glitch.global/817ee296-207d-45b4-895a-5c13ffc0dcdc/earth.jpg',
-  moon: 'https://cdn.glitch.global/817ee296-207d-45b4-895a-5c13ffc0dcdc/moon.jpg',
-  mars: 'https://cdn.glitch.global/817ee296-207d-45b4-895a-5c13ffc0dcdc/mars.jpg',
-  jupiter: 'https://cdn.glitch.global/817ee296-207d-45b4-895a-5c13ffc0dcdc/jupiter.jpg',
-  saturn: 'https://cdn.glitch.global/817ee296-207d-45b4-895a-5c13ffc0dcdc/saturn.jpg',
-  uranus: 'https://cdn.glitch.global/817ee296-207d-45b4-895a-5c13ffc0dcdc/uranus.jpg',
-  neptune: 'https://cdn.glitch.global/817ee296-207d-45b4-895a-5c13ffc0dcdc/neptune.jpg',
-  earth_cloudmap: 'https://cdn.glitch.global/507b1b18-2f62-47da-b3a6-4dfa7475cb9b/earthcloudmap.jpg',
-  earth_cloudtrans: 'https://cdn.glitch.global/507b1b18-2f62-47da-b3a6-4dfa7475cb9b/earthcloudmaptrans_invert.jpg',
-  earth_bump: 'https://cdn.glitch.global/507b1b18-2f62-47da-b3a6-4dfa7475cb9b/gebco_08_rev_elev_5400x2700.png',
-  earth_spec: 'https://cdn.glitch.global/529708e9-0a67-4ef0-9bbc-9e32462ad2ac/2k_earth_specular_map.jpg',
-  earth_night: 'https://cdn.glitch.global/817ee296-207d-45b4-895a-5c13ffc0dcdc/earth_night.jpg',
-  venus_atmosphere: 'https://cdn.glitch.global/817ee296-207d-45b4-895a-5c13ffc0dcdc/venus_atmosphere.jpg',
-  saturn_rings: 'https://i.postimg.cc/zz7Gr430/saturn-rings-top.png',
-}
+  sun: T + 'sun.jpg',
+  mercury: T + 'mercury.jpg',
+  venus: T + 'venus.jpg',
+  venus_atmosphere: T + 'venus_atmosphere.jpg',
+  earth: T + 'earth.jpg',
+  earth_night: T + 'earth_night.jpg',
+  earth_spec: T + 'earth_spec.jpg',
+  earth_clouds: T + 'earth_clouds.jpg',
+  moon: T + 'moon.jpg',
+  mars: T + 'mars.jpg',
+  jupiter: T + 'jupiter.jpg',
+  saturn: T + 'saturn.jpg',
+  uranus: T + 'uranus.jpg',
+  neptune: T + 'neptune.jpg',
+};
 
 export const interactive_system_textures = {
-  death_star: 'https://cdn.glitch.global/817ee296-207d-45b4-895a-5c13ffc0dcdc/death_star.jpg',
-  tatooine: 'https://cdn.glitch.global/817ee296-207d-45b4-895a-5c13ffc0dcdc/tatooine.jpg',
-  coruscant: 'https://cdn.glitch.global/817ee296-207d-45b4-895a-5c13ffc0dcdc/coruscant.jpg',
-  mustafar: 'https://cdn.glitch.global/817ee296-207d-45b4-895a-5c13ffc0dcdc/mustafar.png',
-  ilum: 'https://cdn.glitch.global/817ee296-207d-45b4-895a-5c13ffc0dcdc/ilum.jpg',
-  earth: solar_system_textures.earth,
-  mars: solar_system_textures.mars,
-  jupiter: solar_system_textures.jupiter,
-}
+  sun: solar_system_textures.sun,
+  planets: [
+    'earth', 'mars', 'jupiter', 'mercury', 'venus', 'moon', 'neptune', 'uranus', 'saturn',
+  ].map((k) => solar_system_textures[k]),
+};
