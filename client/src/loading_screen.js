@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { t } from './i18n.js';
+import { playWhoosh } from './audio.js';
 
 /**
  * Pantalla de carga con salto hiperespacial (shader).
@@ -15,13 +17,16 @@ export function showLoadingScreen(container, manager, { minMs = 1800 } = {}) {
   overlay.setAttribute('aria-live', 'polite');
   overlay.innerHTML = `
     <div class="loader-panel">
-      <p class="loader-title">Saltando al hiperespacio…</p>
+      <p class="loader-title"></p>
       <div class="loader-bar"><span></span></div>
-      <p class="loader-text">Cargando 0%</p>
-      <button type="button" class="btn btn-ghost loader-skip">Saltar</button>
+      <p class="loader-text"></p>
+      <button type="button" class="btn btn-ghost loader-skip"></button>
     </div>`;
+  overlay.querySelector('.loader-title').textContent = t('loader.title');
+  overlay.querySelector('.loader-skip').textContent = t('loader.skip');
   const bar = overlay.querySelector('.loader-bar span');
   const text = overlay.querySelector('.loader-text');
+  text.textContent = t('loader.progress', { pct: 0 });
   const skip = overlay.querySelector('.loader-skip');
 
   const renderer = new THREE.WebGLRenderer({ alpha: false, antialias: false });
@@ -69,6 +74,7 @@ export function showLoadingScreen(container, manager, { minMs = 1800 } = {}) {
   ro.observe(container);
   resize();
 
+  playWhoosh(Math.max(1, minTime / 1000));
   const start = performance.now();
   let raf = 0;
   let hidden = false;
@@ -118,11 +124,11 @@ export function showLoadingScreen(container, manager, { minMs = 1800 } = {}) {
   manager.onProgress = (_url, loadedItems, total) => {
     const pct = total ? Math.round((loadedItems / total) * 100) : 100;
     bar.style.width = pct + '%';
-    text.textContent = `Cargando ${pct}%`;
+    text.textContent = t('loader.progress', { pct });
   };
   manager.onLoad = () => {
     bar.style.width = '100%';
-    text.textContent = 'Listo';
+    text.textContent = t('loader.ready');
     loaded = true;
     tryHide();
   };

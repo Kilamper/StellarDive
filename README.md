@@ -84,15 +84,24 @@ El proyecto está compuesto por varios módulos, cada uno responsable de diferen
 
 - **`background.js`**: Genera el patrón de estrellas para el fondo de la aplicación usando vertex shader y fragment shader.
 
-## 4. Desarrollo
+## 4. Novedades de la versión 2
+
+- **Sistema Solar**: panel de datos de cada astro (ES/EN), Plutón, cinturón de asteroides y de Kuiper, lunas de Júpiter y Saturno, cometa con cola, eclipses analíticos (Luna sobre la Tierra, lunas sobre Júpiter), escala real conmutable, control de tiempo con fecha simulada y bloom en el Sol.
+- **Sistema Interactivo**: modo de gravedad real N-cuerpos (integrador leapfrog, fusión de masas, absorción por la estrella), lanzamiento arrastrando con trayectoria prevista, edición del planeta seleccionado, tres tipos de estrella, estelas, guardar/cargar, compartir por URL y captura PNG.
+- **General**: sonido sintetizado con WebAudio (con botón de silencio), ES/EN, alto contraste, modo bajo consumo (automático en móvil), calidad adaptativa según FPS, regiones `aria-live` y gestos táctiles (pellizco; doble toque para centrar en el modo solar).
+
+## 5. Desarrollo
 
 ```bash
 npm install
-npm start      # http://localhost:3000 (usa PORT si está definido)
-npm test       # servidor, datos planetarios y texturas
+npm run dev        # Vite en http://localhost:5173
+npm run build      # genera dist/
+npm start          # sirve dist/ con Express en http://localhost:3000 (PORT opcional)
+npm test           # tests unitarios (servidor, datos, física, serialización, i18n)
+npm run test:e2e   # Playwright (PW_CHANNEL=msedge para usar Edge local)
 ```
 
-- Three.js se sirve localmente desde `node_modules` (`/vendor/three`); no hay dependencias de CDN.
-- Texturas en `public/textures/` (Solar System Scope, CC BY 4.0; mapa especular de la Tierra de los ejemplos de three.js, MIT).
-- Navegación por hash: `#/` menú, `#/solar`, `#/interactive`. `Esc` vuelve al menú, `Espacio` pausa, `1-9` selecciona astro.
-- `common.js` agrupa renderer, cámara, controles, fondo estelar, resize y `dispose`; `planets_data.js` contiene los datos orbitales.
+- Estructura: `client/` (código del navegador, empaquetado con Vite), `public/textures/` (texturas), `server.js` (Express), `test/` y `e2e/`.
+- Texturas en `public/textures/` (Solar System Scope, CC BY 4.0; mapa especular de la Tierra de los ejemplos de three.js, MIT). Los cuerpos sin textura libre usan texturas procedurales.
+- Navegación por hash: `#/` menú, `#/solar`, `#/interactive[?s=código]`. `Esc` vuelve al menú, `Espacio` pausa, `1-9`/`0` selecciona astro.
+- `common.js` agrupa renderer, cámara, controles, bloom, resize, calidad adaptativa y `dispose`; `planets_data.js` y `physics.js` son módulos puros y probados.

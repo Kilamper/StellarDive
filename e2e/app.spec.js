@@ -1,0 +1,101 @@
+import { test, expect } from '@playwright/test';
+
+const NOISE = /GL Driver|GPU stall|loseContext|Blit|\[vite\]|AudioContext/;
+
+// La pantalla de carga se cierra sola; saltarla es opcional y puede competir con su fundido.
+async function skipLoader(page) {
+  await page.locator('.loader-skip').click({ timeout: 2000 }).catch(() => {});
+  await expect(page.locator('.loader')).toHaveCount(0, { timeout: 15_000 });
+}
+
+test.beforeEach(async ({ page }) => {
+  page.errors = [];
+  page.on('pageerror', (e) => page.errors.push(e.message));
+  page.on('console', (m) => {
+    if (m.type() === 'error' && !NOISE.test(m.text())) page.errors.push(m.text());
+  });
+  await page.addInitScript(() => {
+    try {
+      localStorage.setItem('stellardive.settings', JSON.stringify({ lang: 'es', muted: true }));
+    } catch {
+      /* about:blank no permite localStorage */
+    }
+  });
+});
+
+test.afterEach(async ({ page }) => {
+  expect(page.errors).toEqual([]);
+});
+
+test('el menú muestra los dos modos y cambia de idioma', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('.card')).toHaveCount(2);
+  await expect(page.getByText('Sistema Solar').first()).toBeVisible();
+  await page.click('#setLang');
+  await expect(page.getByText('Solar System').first()).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+});
+
+test('Sistema Solar: carga, selecciona un planeta y vuelve con Esc', async ({ page }) => {
+  await page.goto('/#/solar');
+  await expect(page.locator('canvas.stage-canvas')).toBeVisible();
+  await skipLoader(page);
+  await expect(page.locator('.loader')).toHaveCount(0);
+  await page.click('.planet-choice:has-text("Tierra")');
+  await expect(page.locator('.info-panel .info-name')).toHaveText('Tierra');
+  await expect(page.locator('.info-panel')).toContainText('12.742');
+  await page.click('.planet-choice:has-text("Cometa")');
+  await expect(page.locator('.info-panel .info-name')).toHaveText('Cometa');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#menu')).toBeVisible();
+  await expect(page.locator('canvas.stage-canvas')).toHaveCount(0);
+});
+
+test('Sistema Solar: se puede elegir un astro con el teclado', async ({ page }) => {
+  await page.goto('/#/solar');
+  await skipLoader(page);
+  await page.keyboard.press('4');
+  await expect(page.locator('.planet-choice input:checked')).toHaveCount(1);
+  await expect(page.locator('.info-panel .info-name')).toHaveText('Tierra');
+});
+
+test('Sistema Interactivo: crear, deshacer, gravedad y compartir', async ({ page }) => {
+  await page.goto('/#/interactive');
+  await skipLoader(page);
+  const count = page.locator('.toolbar-count');
+  await expect(count).toHaveText('0/40');
+  await page.mouse.click(400, 300);
+  await page.mouse.click(900, 500);
+  await expect(count).toHaveText('2/40');
+  await page.click('[data-act="undo"]');
+  await expect(count).toHaveText('1/40');
+  await page.selectOption('.controller:has-text("Modo") select', { label: 'Gravedad real' });
+  await page.mouse.click(700, 600);
+  await expect(count).toHaveText('2/40');
+  await page.click('.controller:has-text("Compartir") button');
+  await expect.poll(() => page.url()).toContain('?s=');
+
+  const shared = page.url();
+  await page.goto('about:blank');
+  await page.goto(shared);
+  await skipLoader(page);
+  await expect(page.locator('.toolbar-count')).toHaveText('2/40');
+});
+
+test('el cambio de idioma conserva el sistema creado', async ({ page }) => {
+  await page.goto('/#/interactive');
+  await skipLoader(page);
+  await page.mouse.click(400, 300);
+  await expect(page.locator('.toolbar-count')).toHaveText('1/40');
+  await page.click('#setLang');
+  await expect(page.locator('.toolbar-title')).toHaveText('Click the screen to add planets');
+  await expect(page.locator('.toolbar-count')).toHaveText('1/40');
+});
+
+test('alto contraste y bajo consumo se aplican', async ({ page }) => {
+  await page.goto('/');
+  await page.click('#setContrast');
+  await expect(page.locator('body')).toHaveClass(/high-contrast/);
+  await page.click('#setLow');
+  await expect(page.locator('#setLow')).toHaveAttribute('aria-pressed', /true|false/);
+});

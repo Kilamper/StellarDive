@@ -4,17 +4,29 @@
   "description": "Simulador 3D interactivo del Sistema Solar y de sistemas estelares personalizados con Three.js",
   "main": "server.js",
   "scripts": {
+    "dev": "vite",
+    "build": "vite build",
     "start": "node server.js",
-    "test": "node --test \"test/*.test.*js\""
+    "test": "node --test \"test/*.test.*js\"",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "compression": "^1.7.4",
-    "express": "^4.21.0",
-    "three": "0.152.1"
+    "express": "^4.21.0"
   },
   "engines": {
     "node": ">=22.7"
   },
   "license": "MIT",
-  "keywords": ["three.js", "solar-system", "webgl", "space"]
+  "keywords": [
+    "three.js",
+    "solar-system",
+    "webgl",
+    "space"
+  ],
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "three": "0.152.1",
+    "vite": "^8.4.2"
+  }
 }

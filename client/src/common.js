@@ -1,9 +1,28 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { GammaCorrectionShader } from 'three/examples/jsm/shaders/GammaCorrectionShader.js';
+import { isLowPower } from './settings.js';
 
-const STAR_COUNT = 3000;
+/** Perfil de calidad según el modo bajo consumo. */
+export function qualityProfile() {
+  const low = isLowPower();
+  return {
+    low,
+    maxPixelRatio: low ? 1 : 2,
+    stars: low ? 1200 : 3000,
+    bloom: !low,
+    asteroids: low ? 700 : 2200,
+    kuiper: low ? 800 : 2500,
+    seg: (n) => Math.max(10, Math.round(n * (low ? 0.5 : 1))),
+  };
+}
 
-function createStarField() {
+function createStarField(count) {
+  const STAR_COUNT = count;
   const positions = new Float32Array(STAR_COUNT * 3);
   const sizes = new Float32Array(STAR_COUNT);
   const phases = new Float32Array(STAR_COUNT);
@@ -72,17 +91,20 @@ function createStarField() {
  * Gestiona resize, pixel ratio, tiempo (delta acotado) y liberación de recursos.
  */
 export function createStage(container, opts = {}) {
-  const { fov = 60, position = [0, 20, 60], far = 2000, minDistance = 2, maxDistance = 300 } = opts;
+  const { fov = 60, position = [0, 20, 60], far = 2000, near = 0.1, minDistance = 2, maxDistance = 300, bloom = true } = opts;
+  const profile = qualityProfile();
 
-  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const renderer = new THREE.WebGLRenderer({ antialias: !bloom || profile.low, powerPreference: 'high-performance' });
+  let pixelRatio = Math.min(window.devicePixelRatio || 1, profile.maxPixelRatio);
+  const maxPixelRatio = pixelRatio;
+  renderer.setPixelRatio(pixelRatio);
   renderer.domElement.className = 'stage-canvas';
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x010207);
 
-  const camera = new THREE.PerspectiveCamera(fov, 1, 0.1, far);
+  const camera = new THREE.PerspectiveCamera(fov, 1, near, far);
   camera.position.set(...position);
 
   const controls = new OrbitControls(camera, renderer.domElement);
@@ -91,8 +113,22 @@ export function createStage(container, opts = {}) {
   controls.minDistance = minDistance;
   controls.maxDistance = maxDistance;
 
-  const stars = createStarField();
+  const stars = createStarField(profile.stars);
   scene.add(stars);
+
+  // Postprocesado (bloom). Solo si el hardware lo permite y no está en bajo consumo.
+  let composer = null;
+  let bloomPass = null;
+  let bloomEnabled = false;
+  if (bloom && profile.bloom) {
+    const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+    composer = new EffectComposer(renderer, rt);
+    composer.addPass(new RenderPass(scene, camera));
+    bloomPass = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.7, 0.55, 1.1);
+    composer.addPass(bloomPass);
+    composer.addPass(new ShaderPass(GammaCorrectionShader));
+    bloomEnabled = true;
+  }
 
   const clock = new THREE.Clock();
   const updaters = new Set();
@@ -103,8 +139,42 @@ export function createStage(container, opts = {}) {
     const w = container.clientWidth || window.innerWidth;
     const h = container.clientHeight || window.innerHeight;
     renderer.setSize(w, h, false);
+    if (composer) {
+      composer.setPixelRatio(pixelRatio);
+      composer.setSize(w, h);
+    }
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+  }
+
+  function setPixelRatio(pr) {
+    pixelRatio = pr;
+    renderer.setPixelRatio(pr);
+    stars.material.uniforms.uScale.value = pr;
+    resize();
+  }
+
+  // Calidad adaptativa: ajusta el pixel ratio según los FPS medidos.
+  let fpsFrames = 0;
+  let fpsTime = 0;
+  let lastChange = 0;
+  function adaptQuality(dt, t) {
+    fpsFrames++;
+    fpsTime += dt;
+    if (fpsTime < 2) return;
+    const fps = fpsFrames / fpsTime;
+    fpsFrames = 0;
+    fpsTime = 0;
+    if (t < 4) return; // ignora la carga inicial
+    if (fps < 38 && pixelRatio > 0.75) {
+      setPixelRatio(Math.max(0.75, pixelRatio - 0.25));
+      lastChange = t;
+    } else if (fps < 24 && pixelRatio <= 0.75 && bloomEnabled) {
+      bloomEnabled = false;
+    } else if (fps > 57 && pixelRatio < maxPixelRatio && t - lastChange > 12) {
+      setPixelRatio(Math.min(maxPixelRatio, pixelRatio + 0.25));
+      lastChange = t;
+    }
   }
   const resizeObserver = new ResizeObserver(resize);
   resizeObserver.observe(container);
@@ -118,7 +188,9 @@ export function createStage(container, opts = {}) {
     stars.position.copy(camera.position);
     for (const fn of updaters) fn(dt, t);
     controls.update();
-    renderer.render(scene, camera);
+    adaptQuality(dt, t);
+    if (composer && bloomEnabled) composer.render(dt);
+    else renderer.render(scene, camera);
   }
   raf = requestAnimationFrame(frame);
 
@@ -138,6 +210,7 @@ export function createStage(container, opts = {}) {
         m.dispose();
       }
     });
+    composer?.dispose?.();
     renderer.dispose();
     renderer.forceContextLoss();
     renderer.domElement.remove();
@@ -149,6 +222,18 @@ export function createStage(container, opts = {}) {
     scene,
     camera,
     controls,
+    profile,
+    setBloom(on) {
+      if (composer) bloomEnabled = on;
+    },
+    get hasBloom() {
+      return !!composer;
+    },
+    /** Render inmediato (para capturas de pantalla). */
+    renderNow() {
+      if (composer && bloomEnabled) composer.render(0);
+      else renderer.render(scene, camera);
+    },
     onUpdate(fn) {
       updaters.add(fn);
       return () => updaters.delete(fn);
@@ -217,4 +302,18 @@ export function createAtmosphere(radius, color, scale = 1.12) {
     depthWrite: false,
   });
   return new THREE.Mesh(new THREE.SphereGeometry(radius * scale, 48, 32), material);
+}
+
+/** Detecta doble clic / doble toque sobre el canvas (sin movimiento entre ambos). */
+export function onDoubleTap(element, callback) {
+  let last = null;
+  const handler = (e) => {
+    const now = performance.now();
+    if (last && now - last.t < 320 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 24) {
+      last = null;
+      callback(e);
+    } else last = { t: now, x: e.clientX, y: e.clientY };
+  };
+  element.addEventListener('pointerup', handler);
+  return () => element.removeEventListener('pointerup', handler);
 }
