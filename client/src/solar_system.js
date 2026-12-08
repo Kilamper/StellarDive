@@ -123,7 +123,7 @@ export function mount(container, { restore } = {}) {
   const glow1 = createGlow(0xffb347, SUN.radius * 5.5);
   const glow2 = createGlow(0xff7a1a, SUN.radius * 8);
   glow2.material.opacity = 0.3;
-  sun.material.color.setScalar(1.6); // HDR: solo el Sol supera el umbral del bloom
+  sun.material.color.setScalar(2); // HDR: solo el Sol supera el umbral del bloom
   sun.add(glow1, glow2);
 
   scene.add(new THREE.AmbientLight(0xffffff, 0.12));
@@ -206,6 +206,8 @@ export function mount(container, { restore } = {}) {
       plane.add(line);
       sat.add(plane);
       moonOrbitLines.push(line);
+      moonMesh.userData.moonOf = { planet: index, moon: moons.length };
+      pickables.push(moonMesh);
       moons.push({ def: m, mesh: moonMesh, plane, occ: moonOcc, angle: rnd(0, 6.28) });
     }
 
@@ -449,7 +451,60 @@ export function mount(container, { restore } = {}) {
     ...bodies.map((b, i) => ({ key: i, id: b.def.id })),
     { key: 'comet', id: 'halley' },
   ];
+  const moonKey = (i, j) => `m:${i}:${j}`;
+  const parseMoon = (key) => {
+    if (typeof key !== 'string' || !key.startsWith('m:')) return null;
+    const [i, j] = key.slice(2).split(':').map(Number);
+    return { i, j };
+  };
+
+  const moonMenu = document.createElement('div');
+  moonMenu.className = 'moon-menu';
+  moonMenu.setAttribute('role', 'menu');
+  moonMenu.hidden = true;
+  let menuToggle = null;
+
+  function closeMoonMenu(returnFocus = false) {
+    moonMenu.hidden = true;
+    if (menuToggle) {
+      menuToggle.setAttribute('aria-expanded', 'false');
+      if (returnFocus) menuToggle.focus();
+    }
+    menuToggle = null;
+  }
+
+  function openMoonMenu(i, toggle) {
+    if (menuToggle === toggle) return closeMoonMenu();
+    closeMoonMenu();
+    const b = bodies[i];
+    moonMenu.setAttribute('aria-label', t('solar.moonsOf', { name: t(`body.${b.def.id}`) }));
+    moonMenu.replaceChildren();
+    b.moons.forEach((m, j) => {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'moon-menu-item';
+      item.setAttribute('role', 'menuitemradio');
+      item.dataset.key = moonKey(i, j);
+      item.setAttribute('aria-checked', String(focus.key === moonKey(i, j)));
+      item.textContent = t(`body.${m.def.id}`);
+      item.addEventListener('click', () => {
+        focusOn(moonKey(i, j));
+        closeMoonMenu();
+      });
+      moonMenu.appendChild(item);
+    });
+    const pr = picker.getBoundingClientRect();
+    const tr = toggle.getBoundingClientRect();
+    moonMenu.style.left = `${tr.left - pr.left + tr.width / 2}px`;
+    moonMenu.hidden = false;
+    toggle.setAttribute('aria-expanded', 'true');
+    menuToggle = toggle;
+    moonMenu.querySelector('button')?.focus();
+  }
+
   choices.forEach((c, i) => {
+    const item = document.createElement('div');
+    item.className = 'planet-item';
     const label = document.createElement('label');
     label.className = 'planet-choice';
     const input = document.createElement('input');
@@ -462,8 +517,35 @@ export function mount(container, { restore } = {}) {
     span.textContent = t(`body.${c.id}`);
     if (i < 10) span.title = String((i + 1) % 10);
     label.append(input, span);
-    list.appendChild(label);
+    item.appendChild(label);
+    if (typeof c.key === 'number' && bodies[c.key].moons.length) {
+      item.classList.add('has-moons');
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'moon-toggle';
+      toggle.textContent = '▾';
+      toggle.setAttribute('aria-haspopup', 'menu');
+      toggle.setAttribute('aria-expanded', 'false');
+      toggle.setAttribute('aria-label', t('solar.moonsOf', { name: t(`body.${c.id}`) }));
+      toggle.title = t('solar.moonsOf', { name: t(`body.${c.id}`) });
+      toggle.addEventListener('click', () => openMoonMenu(c.key, toggle));
+      item.appendChild(toggle);
+    }
+    list.appendChild(item);
   });
+  picker.appendChild(moonMenu);
+  const onDocPointer = (e) => {
+    if (!moonMenu.hidden && !moonMenu.contains(e.target) && !e.target.closest?.('.moon-toggle')) closeMoonMenu();
+  };
+  document.addEventListener('pointerdown', onDocPointer);
+  // Esc cierra primero el desplegable (en fase de captura, antes de que Esc vuelva al menú)
+  const onEscMenu = (e) => {
+    if (e.key === 'Escape' && !moonMenu.hidden) {
+      e.stopImmediatePropagation();
+      closeMoonMenu(true);
+    }
+  };
+  window.addEventListener('keydown', onEscMenu, true);
   container.appendChild(picker);
 
   /* ---------- Panel de información ---------- */
@@ -492,6 +574,22 @@ export function mount(container, { restore } = {}) {
           [t('info.diameter'), t('info.km', { n: nf(COMET.nucleusKm) })],
           [t('info.distance'), t('info.au', { n: nf(COMET.au, 1) })],
           [t('info.period'), periodText(COMET.periodDays)],
+        ],
+      };
+    }
+    const mk = parseMoon(key);
+    if (mk) {
+      const parent = bodies[mk.i];
+      const m = parent.moons[mk.j].def;
+      return {
+        id: m.id,
+        kind: t('info.moonOf', { name: t(`body.${parent.def.id}`) }),
+        rows: [
+          [t('info.diameter'), t('info.km', { n: nf(m.radiusKm * 2) })],
+          [t('info.planetDistance'), t('info.km', { n: nf(m.distKm) })],
+          [t('info.period'), periodText(m.periodDays)],
+          [t('info.rotationSync'), t('info.synchronous')],
+          [t('info.temp'), t('info.celsius', { n: nf(m.tempC) })],
         ],
       };
     }
@@ -557,13 +655,30 @@ export function mount(container, { restore } = {}) {
   function focusRadius() {
     if (focus.key === 'sun') return SUN.radius;
     if (focus.key === 'comet') return 2;
+    const mk = parseMoon(focus.key);
+    if (mk) return bodies[mk.i].moons[mk.j].def.radius * bodies[mk.i].k;
     const b = bodies[focus.key];
     return b.def.radius * b.k;
   }
 
+  function focusWorldPos(out) {
+    if (focus.key === 'sun') return out.set(0, 0, 0);
+    if (focus.key === 'comet') return cometBody.getWorldPosition(out);
+    const mk = parseMoon(focus.key);
+    if (mk) return bodies[mk.i].moons[mk.j].mesh.getWorldPosition(out);
+    return out.copy(bodies[focus.key].pivot.position);
+  }
+
+  function setPickerChecked(key) {
+    const mk = parseMoon(key);
+    const radio = String(mk ? mk.i : key);
+    picker.querySelectorAll('input').forEach((i) => (i.checked = i.value === radio));
+    moonMenu.querySelectorAll('.moon-menu-item').forEach((el) => el.setAttribute('aria-checked', String(el.dataset.key === key)));
+  }
+
   function focusOn(key, { silent = false } = {}) {
-    picker.querySelectorAll('input').forEach((i) => (i.checked = i.value === String(key)));
     focus = { key };
+    setPickerChecked(key);
     controls.minDistance = key === 'sun' ? 12 : Math.max(focusRadius() * 1.8, 0.35);
     transition = key === 'sun' || state.realScale ? 2.6 : 1.6;
     if (!silent) {
@@ -576,7 +691,7 @@ export function mount(container, { restore } = {}) {
   function desiredOffset() {
     if (focus.key === 'sun') return desired.copy(home());
     const r = focusRadius();
-    focus.key === 'comet' ? cometBody.getWorldPosition(focusPos) : focusPos.copy(bodies[focus.key].pivot.position);
+    focusWorldPos(focusPos);
     const side = state.frontView ? -1 : 1;
     if (focus.key === 'comet') {
       // Vista lateral: la cola apunta lejos del Sol y se ve completa de perfil
@@ -649,9 +764,7 @@ export function mount(container, { restore } = {}) {
     }
 
     // Seguimiento de la cámara
-    if (focus.key === 'sun') focusPos.set(0, 0, 0);
-    else if (focus.key === 'comet') cometBody.getWorldPosition(focusPos);
-    else focusPos.copy(bodies[focus.key].pivot.position);
+    focusWorldPos(focusPos);
     delta.copy(focusPos).sub(controls.target);
     if (transition > 0) {
       const k = 1 - Math.exp(-dt * 5);
@@ -684,6 +797,8 @@ export function mount(container, { restore } = {}) {
     if (!hit) return null;
     if (hit.object === sun) return 'sun';
     if (hit.object === cometHit) return 'comet';
+    const mo = hit.object.userData.moonOf;
+    if (mo) return moonKey(mo.planet, mo.moon);
     return hit.object.userData.bodyIndex;
   }
   canvas.addEventListener('pointerdown', (e) => (down = { x: e.clientX, y: e.clientY, t: performance.now() }));
@@ -763,7 +878,7 @@ export function mount(container, { restore } = {}) {
     stage.setBloom(state.bloom);
     gui.controllersRecursive().forEach((c) => c.updateDisplay());
     focus = { key: restore.focus };
-    picker.querySelectorAll('input').forEach((i) => (i.checked = i.value === String(restore.focus)));
+    setPickerChecked(restore.focus);
     controls.minDistance = restore.focus === 'sun' ? 12 : Math.max(focusRadius() * 1.8, 0.35);
     camera.position.fromArray(restore.camera);
     controls.target.fromArray(restore.target);
@@ -788,6 +903,8 @@ export function mount(container, { restore } = {}) {
     }),
     dispose() {
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keydown', onEscMenu, true);
+      document.removeEventListener('pointerdown', onDocPointer);
       offDouble();
       stopAmbient();
       loader.hide();

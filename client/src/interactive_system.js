@@ -44,7 +44,7 @@ export function mount(container, { params, restore } = {}) {
     const s = STARS[key];
     state.star = key;
     sun.scale.setScalar(s.radius);
-    sun.material.color.set(s.tint).multiplyScalar(s.bright);
+    sun.material.color.set(s.tint).multiplyScalar(s.bright * 1.25);
     light.color.set(s.light);
     light.intensity = s.intensity;
     glows.forEach((g) => {

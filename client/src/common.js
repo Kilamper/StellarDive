@@ -124,7 +124,7 @@ export function createStage(container, opts = {}) {
     const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
     composer = new EffectComposer(renderer, rt);
     composer.addPass(new RenderPass(scene, camera));
-    bloomPass = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.7, 0.55, 1.1);
+    bloomPass = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.7, 0.55, 1.45);
     composer.addPass(bloomPass);
     composer.addPass(new ShaderPass(GammaCorrectionShader));
     bloomEnabled = true;

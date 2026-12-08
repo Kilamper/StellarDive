@@ -51,6 +51,22 @@ test('Sistema Solar: carga, selecciona un planeta y vuelve con Esc', async ({ pa
   await expect(page.locator('canvas.stage-canvas')).toHaveCount(0);
 });
 
+test('Sistema Solar: las lunas se eligen desde el desplegable del planeta', async ({ page }) => {
+  await page.goto('/#/solar');
+  await skipLoader(page);
+  await page.click('.planet-item:has-text("Júpiter") .moon-toggle');
+  await expect(page.locator('.moon-menu .moon-menu-item')).toHaveCount(4);
+  await page.click('.moon-menu-item:has-text("Ío")');
+  await expect(page.locator('.moon-menu')).toBeHidden();
+  await expect(page.locator('.info-panel .info-name')).toHaveText('Ío');
+  await expect(page.locator('.info-panel .info-kind')).toHaveText('Luna de Júpiter');
+  // Esc cierra el desplegable sin volver al menú
+  await page.click('.planet-item:has-text("Tierra") .moon-toggle');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.moon-menu')).toBeHidden();
+  await expect(page.locator('canvas.stage-canvas')).toBeVisible();
+});
+
 test('Sistema Solar: se puede elegir un astro con el teclado', async ({ page }) => {
   await page.goto('/#/solar');
   await skipLoader(page);

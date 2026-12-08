@@ -24,7 +24,9 @@ test('cada cuerpo tiene nombre y curiosidad traducidos', () => {
     assert.ok(dictionaries.es[`body.${id}`] && dictionaries.es[`fact.${id}`], id);
     assert.ok(dictionaries.en[`body.${id}`] && dictionaries.en[`fact.${id}`], id);
   }
-  for (const m of PLANETS.flatMap((p) => p.moons ?? [])) assert.ok(dictionaries.es[`body.${m.id}`], m.id);
+  for (const m of PLANETS.flatMap((p) => p.moons ?? [])) {
+    for (const l of ['es', 'en']) assert.ok(dictionaries[l][`body.${m.id}`] && dictionaries[l][`fact.${m.id}`], `${l}:${m.id}`);
+  }
 });
 
 test('t() sustituye variables y devuelve la clave si no existe', () => {

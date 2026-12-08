@@ -463,3 +463,70 @@ body.high-contrast .info-panel { font-size: 15px; }
   .sim-date { display: none; }
   .hud { padding-right: 160px; }
 }
+
+/* ---------- Desplegable de lunas ---------- */
+.planet-item { display: flex; flex: 0 0 auto; align-items: stretch; }
+.planet-item.has-moons .planet-choice span { border-radius: 10px 0 0 10px; padding-right: 10px; }
+.moon-toggle {
+  appearance: none;
+  border: 0;
+  border-left: 1px solid var(--panel-border);
+  padding: 0 8px;
+  font-size: 11px;
+  color: var(--muted);
+  background: transparent;
+  border-radius: 0 10px 10px 0;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.moon-toggle:hover, .moon-toggle[aria-expanded='true'] { background: rgba(255, 255, 255, 0.12); color: var(--text); }
+.planet-item:has(input:checked) .moon-toggle { background: var(--cyan); color: #0b1020; border-left-color: rgba(0, 0, 0, 0.25); }
+.planet-item:has(input:checked) .moon-toggle[aria-expanded='true'] { background: #cfeffd; }
+.moon-toggle[aria-expanded='true'] { transform: none; }
+
+.moon-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  transform: translateX(-50%);
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 150px;
+  padding: 6px;
+  text-align: left;
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 12px;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  animation: toast-in 0.15s ease-out;
+}
+.moon-menu::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  width: 10px;
+  height: 10px;
+  margin: -6px 0 0 -5px;
+  background: var(--panel);
+  border-right: 1px solid var(--panel-border);
+  border-bottom: 1px solid var(--panel-border);
+  transform: rotate(45deg);
+}
+.moon-menu-item {
+  appearance: none;
+  border: 0;
+  padding: 9px 12px;
+  font: 700 12px var(--mono);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  text-align: left;
+  color: var(--text);
+  background: transparent;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.moon-menu-item:hover { background: rgba(255, 255, 255, 0.1); }
+.moon-menu-item[aria-checked='true'] { color: #0b1020; background: var(--cyan); }

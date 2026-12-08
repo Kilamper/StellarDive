@@ -20,7 +20,7 @@ export const PLANETS = [
     id: 'earth', radius: 1, distance: 24, eccentricity: 0.017, orbitSpeed: 0.25, spin: 1.0, tilt: 23.4, texture: 'earth',
     cloudLayer: { texture: 'earth_clouds', scale: 1.015, opacity: 1, spin: 1.12, alpha: true },
     glow: { color: 0x4f9bff, scale: 1.14 },
-    moons: [{ id: 'moon', radius: 0.27, distance: 2.4, orbitSpeed: 0.9, texture: 'moon', inclination: 22, radiusKm: 1737 }],
+    moons: [{ id: 'moon', radius: 0.27, distance: 2.4, orbitSpeed: 0.9, texture: 'moon', inclination: 22, radiusKm: 1737, distKm: 384400, periodDays: 27.32, tempC: -23 }],
     radiusKm: 6371, au: 1, periodDays: 365.25, rotationHours: 24, moonsCount: 1, tempC: 15,
   },
   {
@@ -31,17 +31,17 @@ export const PLANETS = [
   {
     id: 'jupiter', radius: 2.5, distance: 41, eccentricity: 0.05, orbitSpeed: 0.035, spin: 2.4, tilt: 3.1, texture: 'jupiter',
     moons: [
-      { id: 'io', radius: 0.28, distance: 4.2, orbitSpeed: 2.2, texture: 'proc:io', inclination: 0 },
-      { id: 'europa', radius: 0.25, distance: 5.2, orbitSpeed: 1.1, texture: 'proc:europa', inclination: 0.5 },
-      { id: 'ganymede', radius: 0.4, distance: 6.5, orbitSpeed: 0.55, texture: 'proc:ganymede', inclination: 0.2 },
-      { id: 'callisto', radius: 0.36, distance: 8.2, orbitSpeed: 0.24, texture: 'proc:callisto', inclination: 0.3 },
+      { id: 'io', radius: 0.28, distance: 4.2, orbitSpeed: 2.2, texture: 'proc:io', inclination: 0, radiusKm: 1822, distKm: 421700, periodDays: 1.77, tempC: -143 },
+      { id: 'europa', radius: 0.25, distance: 5.2, orbitSpeed: 1.1, texture: 'proc:europa', inclination: 0.5, radiusKm: 1561, distKm: 671100, periodDays: 3.55, tempC: -160 },
+      { id: 'ganymede', radius: 0.4, distance: 6.5, orbitSpeed: 0.55, texture: 'proc:ganymede', inclination: 0.2, radiusKm: 2634, distKm: 1070400, periodDays: 7.15, tempC: -163 },
+      { id: 'callisto', radius: 0.36, distance: 8.2, orbitSpeed: 0.24, texture: 'proc:callisto', inclination: 0.3, radiusKm: 2410, distKm: 1882700, periodDays: 16.69, tempC: -139 },
     ],
     radiusKm: 69911, au: 5.203, periodDays: 4333, rotationHours: 9.9, moonsCount: 95, tempC: -110,
   },
   {
     id: 'saturn', radius: 2, distance: 52, eccentricity: 0.06, orbitSpeed: 0.0165, spin: 2.2, tilt: 26.7, texture: 'saturn',
     rings: { inner: 1.35, outer: 2.4 },
-    moons: [{ id: 'titan', radius: 0.38, distance: 7.5, orbitSpeed: 0.3, texture: 'proc:titan', inclination: 0.3 }],
+    moons: [{ id: 'titan', radius: 0.38, distance: 7.5, orbitSpeed: 0.3, texture: 'proc:titan', inclination: 0.3, radiusKm: 2575, distKm: 1221900, periodDays: 15.95, tempC: -179 }],
     radiusKm: 58232, au: 9.537, periodDays: 10759, rotationHours: 10.7, moonsCount: 146, tempC: -140,
   },
   {
