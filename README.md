@@ -86,7 +86,7 @@ El proyecto está compuesto por varios módulos, cada uno responsable de diferen
 
 ## 4. Novedades de la versión 2
 
-- **Sistema Solar**: panel de datos de cada astro (ES/EN), Plutón, cinturón de asteroides y de Kuiper, lunas de Júpiter y Saturno, cometa con cola, eclipses analíticos (Luna sobre la Tierra, lunas sobre Júpiter), escala real conmutable, control de tiempo con fecha simulada y bloom en el Sol.
+- **Sistema Solar**: panel de datos de cada astro (ES/EN), Plutón, cinturón de asteroides y de Kuiper, lunas de Júpiter y Saturno, cometa con cola, eclipses analíticos (Luna sobre la Tierra, lunas sobre Júpiter), escala real conmutable, control de tiempo físico (posiciones reales por efemérides, rotación ligada al tiempo, tiempo real 1 s = 1 s, salto a cualquier fecha entre 1800 y 2200) y bloom en el Sol.
 - **Sistema Interactivo**: modo de gravedad real N-cuerpos (integrador leapfrog, fusión de masas, absorción por la estrella), lanzamiento arrastrando con trayectoria prevista, edición del planeta seleccionado, tres tipos de estrella, estelas, guardar/cargar, compartir por URL y captura PNG.
 - **General**: sonido sintetizado con WebAudio (con botón de silencio), ES/EN, alto contraste, modo bajo consumo (automático en móvil), calidad adaptativa según FPS, regiones `aria-live` y gestos táctiles (pellizco; doble toque para centrar en el modo solar).
 

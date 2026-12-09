@@ -67,6 +67,33 @@ test('Sistema Solar: las lunas se eligen desde el desplegable del planeta', asyn
   await expect(page.locator('canvas.stage-canvas')).toBeVisible();
 });
 
+test('Sistema Solar: controles de tiempo (tiempo real, saltar a fecha, sincronizar)', async ({ page }) => {
+  await page.goto('/#/solar');
+  await skipLoader(page);
+  const date = page.locator('.sim-date');
+  await expect(date).toContainText('UTC');
+  await page.click('.controller:has-text("Tiempo real (1 s = 1 s)") button');
+  await expect(date).toContainText('Tiempo real');
+  const year = String(new Date().getUTCFullYear());
+  await expect(date).toContainText(year);
+
+  const dateInput = page.locator('.controller:has-text("Ir a la fecha") input');
+  await dateInput.fill('2030-07-04 18:30');
+  await dateInput.press('Enter');
+  await expect(date).toContainText('2030');
+  await expect(date).toContainText('18:30');
+
+  await dateInput.fill('2030-02-31'); // fecha imposible: se rechaza y se conserva la anterior
+  await dateInput.press('Enter');
+  await expect(dateInput).toHaveValue('2030-07-04');
+
+  await page.selectOption('.controller:has-text("Velocidad del tiempo") select', { label: '1 año por segundo' });
+  await expect(date).toContainText('1 año por segundo');
+  await page.locator('.controller:has-text("Pausa") input').check(); // congela el avance para comprobar la sincronización
+  await page.click('.controller:has-text("Ir a la fecha y hora actuales") button');
+  await expect(date).toContainText(year);
+});
+
 test('Sistema Solar: se puede elegir un astro con el teclado', async ({ page }) => {
   await page.goto('/#/solar');
   await skipLoader(page);

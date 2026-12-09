@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert';
 import fs from 'node:fs';
 import {
-  PLANETS, COMET, ASTEROID_BELT, KUIPER_BELT, REAL_AU, SUN,
-  orbitPosition, orbitPoints, solveKepler, realScale,
+  PLANETS, COMET, ASTEROID_BELT, KUIPER_BELT, REAL_AU, SUN, TIME_RATES, J2000_MS, DAY_MS,
+  orbitPosition, orbitPoints, solveKepler, realScale, meanAnomaly, cometMeanAnomaly, visualRate, earthSpinPhase, moonPhaseFraction, parseUtcDate,
 } from '../client/src/planets_data.js';
 import { solar_system_textures, interactive_system_textures } from '../client/src/textures.js';
 import { PROCEDURAL_KEYS } from '../client/src/procedural.js';
@@ -30,11 +30,50 @@ test('los cinturones caben entre planetas', () => {
   assert.ok(KUIPER_BELT.inner > neptune.distance * (1 + neptune.eccentricity) + neptune.radius);
 });
 
-test('orbitPosition: perihelio y afelio con el Sol en un foco', () => {
-  const m = PLANETS[0];
-  assert.ok(Math.abs(orbitPosition(m, 0).x - m.distance * (1 - m.eccentricity)) < 1e-9);
-  assert.ok(Math.abs(orbitPosition(m, Math.PI).x + m.distance * (1 + m.eccentricity)) < 1e-9);
-  assert.strictEqual(orbitPoints(m, 50).length, 50);
+test('orbitPosition: perihelio y afelio a las distancias a(1∓e) del Sol (foco)', () => {
+  for (const m of PLANETS) {
+    const peri = orbitPosition(m, 0);
+    const apo = orbitPosition(m, Math.PI);
+    assert.ok(Math.abs(Math.hypot(peri.x, peri.z) - m.distance * (1 - m.eccentricity)) < 1e-9, m.id);
+    assert.ok(Math.abs(Math.hypot(apo.x, apo.z) - m.distance * (1 + m.eccentricity)) < 1e-9, m.id);
+  }
+  assert.strictEqual(orbitPoints(PLANETS[0], 50).length, 50);
+});
+
+test('el perihelio apunta a la longitud varpi (sentido antihorario desde +y: z = -Y)', () => {
+  const m = PLANETS.find((p) => p.id === 'mercury');
+  const peri = orbitPosition(m, 0);
+  const lon = (Math.atan2(-peri.z, peri.x) * 180) / Math.PI;
+  assert.ok(Math.abs(((lon - m.varpi + 540) % 360) - 180) < 1e-6);
+});
+
+test('la Tierra está en su longitud heliocéntrica real en J2000 (≈100,4°)', () => {
+  const earth = PLANETS.find((p) => p.id === 'earth');
+  const pos = orbitPosition(earth, solveKepler(meanAnomaly(earth, J2000_MS), earth.eccentricity));
+  const lon = (Math.atan2(-pos.z, pos.x) * 180) / Math.PI;
+  assert.ok(Math.abs(lon - 100.4) < 0.4, `longitud ${lon.toFixed(2)}`);
+});
+
+test('tras un periodo sideral cada planeta vuelve a la misma posición', () => {
+  for (const p of PLANETS) {
+    const a = orbitPosition(p, solveKepler(meanAnomaly(p, J2000_MS), p.eccentricity));
+    const b = orbitPosition(p, solveKepler(meanAnomaly(p, J2000_MS + p.periodDays * DAY_MS), p.eccentricity));
+    assert.ok(Math.hypot(a.x - b.x, a.z - b.z) < 1e-6, p.id);
+  }
+});
+
+test('hoy (dic-2026) la Tierra está cerca de la longitud heliocéntrica ≈ 77°', () => {
+  const earth = PLANETS.find((p) => p.id === 'earth');
+  const ms = Date.UTC(2026, 11, 9, 12, 0, 0);
+  const pos = orbitPosition(earth, solveKepler(meanAnomaly(earth, ms), earth.eccentricity));
+  const lon = (Math.atan2(-pos.z, pos.x) * 180) / Math.PI;
+  assert.ok(Math.abs(lon - 77.3) < 1.5, `longitud ${lon.toFixed(2)}`);
+});
+
+test('el cometa pasa por el perihelio en 1986 y está lejos en 2023 (afelio)', () => {
+  assert.ok(Math.abs(cometMeanAnomaly(COMET.perihelionMs)) < 1e-12);
+  const M2023 = cometMeanAnomaly(Date.UTC(2023, 11, 9));
+  assert.ok(Math.abs(M2023 - Math.PI) < 0.1, `M=${M2023.toFixed(2)}`);
 });
 
 test('solveKepler satisface E - e·sin(E) = M para distintas excentricidades', () => {
@@ -75,4 +114,40 @@ test('cada tipo de estrella distinta del Sol tiene su propia textura procedural'
   assert.strictEqual(STARS.sun.tex, null);
   for (const key of ['red', 'blue']) assert.ok(PROCEDURAL_KEYS.includes(STARS[key].tex), `textura de la estrella ${key}`);
   assert.notStrictEqual(STARS.red.tex, STARS.blue.tex);
+});
+
+test('velocidades de tiempo: la real es 1 s por segundo y están ordenadas', () => {
+  assert.ok(Math.abs(TIME_RATES.real * 86400 - 1) < 1e-12);
+  const v = Object.values(TIME_RATES);
+  for (let i = 1; i < v.length; i++) assert.ok(v[i] > v[i - 1]);
+});
+
+test('visualRate es lineal para velocidades lentas, satura y conserva el signo', () => {
+  const w = (2 * Math.PI) / 86400; // rotación de la Tierra
+  assert.ok(Math.abs(visualRate(w, 1) - w) < 1e-9); // tiempo real: velocidad física exacta
+  assert.ok(Math.abs(visualRate(w, 3600) - w * 3600) < 0.02); // 1 hora/s ≈ lineal (0,26 rad/s)
+  assert.ok(Math.abs(visualRate(w, 86400 * 365)) <= 3); // 1 año/s: saturada, sin estroboscopio
+  assert.ok(visualRate(w, -3600) < 0);
+  assert.ok(visualRate(w, 86400 * 365) > visualRate(w, 86400));
+});
+
+test('earthSpinPhase: a las 12:00 UTC el meridiano 0 mira al Sol; cada hora gira 15°', () => {
+  const noon = Date.UTC(2026, 5, 1, 12, 0, 0);
+  assert.ok(Math.abs(earthSpinPhase(1, 0, noon)) < 1e-9);
+  assert.ok(Math.abs(earthSpinPhase(1, 0, noon + 3600000) - (15 * Math.PI) / 180) < 1e-9);
+  assert.ok(Math.abs(earthSpinPhase(0, -1, noon) - Math.PI / 2) < 1e-9); // el Sol hacia -z
+});
+
+test('fase lunar: luna nueva = 0 y llena ≈ 0,5', () => {
+  const newMoon = Date.UTC(2000, 0, 6, 18, 14, 0);
+  assert.ok(moonPhaseFraction(newMoon) < 1e-9);
+  assert.ok(Math.abs(moonPhaseFraction(newMoon + 14.765 * DAY_MS) - 0.5) < 0.01);
+  assert.ok(moonPhaseFraction(newMoon - DAY_MS) > 0.9);
+});
+
+test('parseUtcDate: formatos válidos, hora opcional y rechazo de fechas imposibles', () => {
+  assert.strictEqual(parseUtcDate('2026-12-09'), Date.UTC(2026, 11, 9));
+  assert.strictEqual(parseUtcDate('2026-12-09 13:45'), Date.UTC(2026, 11, 9, 13, 45));
+  assert.strictEqual(parseUtcDate(' 2026-12-09T01:02 '), Date.UTC(2026, 11, 9, 1, 2));
+  for (const bad of ['', 'hola', '2026-02-30', '2026-13-01', '1700-01-01', '2300-01-01', '09/12/2026']) assert.strictEqual(parseUtcDate(bad), null, bad);
 });

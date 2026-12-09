@@ -3,7 +3,10 @@ import { GUI } from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { createStage, createTextureLoader, createGlow, createAtmosphere, onDoubleTap } from './common.js';
 import { showLoadingScreen } from './loading_screen.js';
 import { solar_system_textures as TEX } from './textures.js';
-import { SUN, PLANETS, COMET, ASTEROID_BELT, KUIPER_BELT, REAL_AU, solveKepler, orbitPosition, orbitPoints, realScale } from './planets_data.js';
+import {
+  SUN, PLANETS, COMET, ASTEROID_BELT, KUIPER_BELT, REAL_AU, TIME_RATES, DAY_MS,
+  solveKepler, orbitPosition, orbitPoints, realScale, meanAnomaly, cometMeanAnomaly, visualRate, earthSpinPhase, moonPhaseFraction, parseUtcDate,
+} from './planets_data.js';
 import { proceduralTexture, disposeProceduralTextures, makeRingTexture } from './procedural.js';
 import { makeOccUniform, OCC_GLSL, patchPhongOcclusion, updateOccluders } from './eclipse.js';
 import { startAmbient, stopAmbient, blip } from './audio.js';
@@ -13,7 +16,10 @@ import { announce } from './announce.js';
 
 const HOME_DIDACTIC = new THREE.Vector3(0, 60, 150);
 const HOME_REAL = new THREE.Vector3(0, 900, 2200);
-const DAYS_PER_SECOND = 14.5; // a velocidad ×1: la Tierra (0,25 rad/s) completa una órbita en 365,25 días
+const TWO_PI = Math.PI * 2;
+const SUN_ROTATION_DAYS = 25.4;
+const ASTEROID_BELT_DAYS = 1680; // periodo medio del cinturón
+const KUIPER_BELT_DAYS = 100000;
 const rad = (deg) => (deg * Math.PI) / 180;
 const rnd = (a, b) => a + Math.random() * (b - a);
 
@@ -96,8 +102,9 @@ export function mount(container, { restore } = {}) {
   };
 
   const state = {
-    timeScale: 1,
-    rotation: 1,
+    rate: 'month', // clave de TIME_RATES: días simulados por segundo real
+    reverse: false,
+    dateText: '',
     paused: false,
     orbits: true,
     moonOrbits: false,
@@ -675,40 +682,63 @@ export function mount(container, { restore } = {}) {
     return desired;
   }
 
-  /* ---------- Tiempo simulado ---------- */
-  let simDays = 0;
-  const startMs = Date.now();
+  /* ---------- Tiempo simulado: fecha real, posiciones y rotaciones físicas ---------- */
+  let simMs = Date.now(); // instante simulado (epoch, ms)
   const dateEl = document.createElement('div');
   dateEl.className = 'sim-date';
   container.appendChild(dateEl);
-  const dateFmt = new Intl.DateTimeFormat(settings.lang, { year: 'numeric', month: 'short', day: 'numeric' });
+  const dateFmt = new Intl.DateTimeFormat(settings.lang, { dateStyle: 'medium', timeStyle: 'medium', timeZone: 'UTC' });
   let dateTimer = 0;
+  const earthBody = bodies.find((b) => b.def.id === 'earth');
+  const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
+
+  /** Coloca todo como estaría en la fecha `ms`: órbitas por anomalía media, hora del día en la Tierra y fase lunar. */
+  function syncToDate(ms) {
+    simMs = ms;
+    state.dateText = isoDay(ms);
+    for (const b of bodies) b.M = meanAnomaly(b.def, ms);
+    comet.M = cometMeanAnomaly(ms);
+    const ep = orbitPosition(earthBody.def, solveKepler(earthBody.M, earthBody.def.eccentricity), earthBody.distance);
+    const len = Math.hypot(ep.x, ep.z) || 1;
+    const sx = -ep.x / len; // dirección Tierra → Sol
+    const sz = -ep.z / len;
+    const spin = earthSpinPhase(sx, sz, ms);
+    earthBody.mesh.rotation.y = spin;
+    if (earthBody.cloud) earthBody.cloud.rotation.y = spin;
+    const moon = earthBody.moons[0];
+    if (moon) moon.angle = Math.atan2(sz, sx) - TWO_PI * moonPhaseFraction(ms);
+  }
+
+  const rateDays = () => (state.paused ? 0 : TIME_RATES[state.rate] * (state.reverse ? -1 : 1)); // días simulados / s
 
   /* ---------- Bucle ---------- */
-  const rotOffset = 0;
   stage.onUpdate((dt) => {
-    const sdt = state.paused ? 0 : dt;
-    simDays += DAYS_PER_SECOND * sdt * state.timeScale;
+    const rd = rateDays();
+    const dDays = rd * dt;
+    const simSecPerSec = rd * 86400;
+    simMs += dDays * DAY_MS;
 
-    sun.rotation.y += SUN.spin * sdt * state.rotation;
-    asteroidBelt.rotation.y -= 0.01 * sdt * state.timeScale;
-    kuiperBelt.rotation.y -= 0.002 * sdt * state.timeScale;
+    // Rotaciones y giros siguen el tiempo simulado (con saturación suave para evitar el efecto estroboscópico)
+    sun.rotation.y += visualRate(TWO_PI / (SUN_ROTATION_DAYS * 86400), simSecPerSec) * dt;
+    asteroidBelt.rotation.y += (TWO_PI / ASTEROID_BELT_DAYS) * dDays;
+    kuiperBelt.rotation.y += (TWO_PI / KUIPER_BELT_DAYS) * dDays;
 
     for (const b of bodies) {
-      b.M -= b.def.orbitSpeed * sdt * state.timeScale;
+      b.M = meanAnomaly(b.def, simMs);
       const p = orbitPosition(b.def, solveKepler(b.M, b.def.eccentricity), b.distance);
       b.pivot.position.set(p.x, 0, p.z);
-      b.mesh.rotation.y += b.def.spin * sdt * state.rotation + rotOffset;
-      if (b.cloud) b.cloud.rotation.y += b.def.cloudLayer.spin * sdt * state.rotation;
+      const w = visualRate(TWO_PI / (b.def.rotationHours * 3600), simSecPerSec) * dt;
+      b.mesh.rotation.y += w;
+      if (b.cloud) b.cloud.rotation.y += w * (b.def.cloudLayer.spin / b.def.spin);
       for (const m of b.moons) {
-        m.angle -= m.def.orbitSpeed * sdt * state.timeScale;
+        m.angle -= visualRate(TWO_PI / (m.def.periodDays * 86400), simSecPerSec, 4) * dt;
         m.mesh.position.set(Math.cos(m.angle) * m.def.distance, 0, Math.sin(m.angle) * m.def.distance);
         m.mesh.rotation.y = -m.angle;
       }
     }
 
     // Cometa
-    comet.M -= COMET.orbitSpeed * sdt * state.timeScale;
+    comet.M = cometMeanAnomaly(simMs);
     const cp = orbitPosition(COMET, solveKepler(comet.M, COMET.eccentricity), comet.distance);
     cometBody.position.set(cp.x, 0, cp.z);
     const r = Math.hypot(cp.x, cp.z);
@@ -724,7 +754,7 @@ export function mount(container, { restore } = {}) {
       tailPos[i * 3 + 2] = cp.z + dir.z * tt * tailLen + tailJit[i * 3 + 2] * spread;
     }
     tailGeo.attributes.position.needsUpdate = true;
-    nucleus.rotation.y += dt;
+    nucleus.rotation.y += dt * (rd === 0 ? 0 : 0.3);
 
     // Eclipses: actualizar esferas oclusoras con las posiciones actuales en mundo
     scene.updateMatrixWorld(true);
@@ -750,9 +780,10 @@ export function mount(container, { restore } = {}) {
     updateLabels();
 
     dateTimer += dt;
-    if (dateTimer > 0.25) {
+    if (dateTimer > 0.1) {
       dateTimer = 0;
-      dateEl.textContent = t('solar.date', { date: dateFmt.format(new Date(startMs + simDays * 864e5)) });
+      const rateName = state.paused ? t('solar.gui.pause') : `${state.reverse ? '◀ ' : ''}${t(`time.${state.rate}`)}`;
+      dateEl.textContent = `${t('solar.date', { date: `${dateFmt.format(new Date(simMs))} UTC` })} · ${rateName}`;
     }
   });
 
@@ -793,10 +824,42 @@ export function mount(container, { restore } = {}) {
   const gui = new GUI({ title: t('solar.gui.title'), container });
   gui.domElement.classList.add('stellar-gui');
   const fTime = gui.addFolder(t('solar.gui.time'));
-  fTime.add(state, 'timeScale', -10, 10, 0.1).name(t('solar.gui.timeSpeed')).listen();
-  fTime.add(state, 'rotation', -5, 5, 0.1).name(t('solar.gui.rotation'));
+  const rateOptions = Object.fromEntries(Object.keys(TIME_RATES).map((k) => [t(`time.${k}`), k]));
+  fTime.add(state, 'rate', rateOptions).name(t('solar.gui.timeSpeed')).listen();
+  fTime.add(state, 'reverse').name(t('solar.gui.reverse')).listen();
   fTime.add(state, 'paused').name(t('solar.gui.pause')).listen();
-  fTime.add({ reset: () => (state.timeScale = 1) }, 'reset').name(t('solar.gui.reset'));
+  const refreshGui = () => gui.controllersRecursive().forEach((c) => c.updateDisplay());
+  fTime
+    .add({ now: () => (syncToDate(Date.now()), refreshGui(), announce(t('solar.synced'))) }, 'now')
+    .name(t('solar.gui.syncNow'));
+  fTime
+    .add(
+      {
+        real: () => {
+          state.rate = 'real';
+          state.reverse = false;
+          state.paused = false;
+          syncToDate(Date.now());
+          refreshGui();
+          announce(t('solar.synced'));
+        },
+      },
+      'real'
+    )
+    .name(t('solar.gui.realTime'));
+  fTime
+    .add(state, 'dateText')
+    .name(t('solar.gui.goToDate'))
+    .onFinishChange((v) => {
+      const ms = parseUtcDate(v);
+      if (ms === null) {
+        state.dateText = isoDay(simMs);
+        refreshGui();
+        return announce(t('solar.dateInvalid'));
+      }
+      syncToDate(ms);
+      refreshGui();
+    });
   const fOrbit = gui.addFolder(t('solar.gui.orbits'));
   const updateOrbits = () => {
     orbitLines.forEach((l) => (l.visible = state.orbits));
@@ -840,9 +903,10 @@ export function mount(container, { restore } = {}) {
 
   /* ---------- Restauración de estado (cambio de idioma, etc.) ---------- */
   applyScale();
+  syncToDate(restore?.simMs ?? Date.now());
+  refreshGui();
   if (restore) {
     Object.assign(state, restore.state);
-    simDays = restore.simDays ?? 0;
     applyScale();
     updateOrbits();
     updateBelts();
@@ -867,7 +931,7 @@ export function mount(container, { restore } = {}) {
     hint: t('solar.hint'),
     getState: () => ({
       state: { ...state },
-      simDays,
+      simMs,
       focus: focus.key,
       camera: camera.position.toArray(),
       target: controls.target.toArray(),
