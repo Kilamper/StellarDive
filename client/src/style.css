@@ -148,6 +148,8 @@ html, body {
 .card-text { font-size: 15px; line-height: 1.55; color: var(--muted); flex: 1; }
 .card-cta { font-weight: 700; color: var(--accent); }
 .menu-foot { font: 13px var(--mono); color: var(--muted); }
+.menu-foot a { color: var(--cyan); text-decoration: none; }
+.menu-foot a:hover { text-decoration: underline; }
 
 /* ---------- App / escena ---------- */
 .app { position: fixed; inset: 0; }
