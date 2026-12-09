@@ -929,6 +929,21 @@ export function mount(container, { restore } = {}) {
   // Solo en desarrollo (Vite lo elimina del build): permite medir órbitas en los tests e2e
   if (import.meta.env?.DEV) {
     window.__stellar = {
+      /** Medidas de todas las lunas: posición relativa a su planeta, distancia y cara visible. */
+      moonsMeasure() {
+        scene.updateMatrixWorld(true);
+        const out = [];
+        for (const b of bodies) {
+          const pp = b.mesh.getWorldPosition(new THREE.Vector3());
+          for (const m of b.moons) {
+            const mp = m.mesh.getWorldPosition(new THREE.Vector3());
+            const toPlanet = pp.clone().sub(mp).normalize();
+            const face = m.mesh.localToWorld(new THREE.Vector3(1, 0, 0)).sub(mp).normalize();
+            out.push({ planet: b.def.id, moon: m.def.id, rel: mp.sub(pp).toArray(), nearSideDot: face.dot(toPlanet), simMs });
+          }
+        }
+        return out;
+      },
       moonMeasure() {
         scene.updateMatrixWorld(true);
         const moon = earthBody.moons[0].mesh;

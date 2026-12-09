@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { PLANETS } from '../client/src/planets_data.js';
 
 const NOISE = /GL Driver|GPU stall|loseContext|Blit|\[vite\]|AudioContext/;
 
@@ -125,6 +126,33 @@ test('Sistema Solar: la Luna orbita la Tierra con su periodo, sentido, fase y ca
   const near = (x, target, tol) => Math.abs(((x - target + 540) % 360) - 180) < tol;
   expect(near(await elong('2026-12-09 23:52'), 0, 20)).toBe(true); // luna nueva
   expect(near(await elong('2026-12-24 01:28'), 180, 20)).toBe(true); // luna llena
+});
+
+test('Sistema Solar: las lunas de Júpiter y Saturno orbitan a su velocidad real, en sentido directo y mostrando siempre la misma cara', async ({ page }) => {
+  await page.goto('/#/solar');
+  await skipLoader(page);
+  await page.selectOption('.controller:has-text("Velocidad del tiempo") select', { label: '1 hora por segundo' }); // sin saturación visual
+  const lon = (v) => (Math.atan2(-v[2], v[0]) * 180) / Math.PI;
+  const before = await page.evaluate(() => window.__stellar.moonsMeasure());
+  await page.waitForTimeout(5000);
+  const after = await page.evaluate(() => window.__stellar.moonsMeasure());
+  const defs = Object.fromEntries(PLANETS.flatMap((p) => (p.moons ?? []).map((m) => [m.id, m])));
+
+  let checked = 0;
+  for (let i = 0; i < before.length; i++) {
+    const id = before[i].moon;
+    if (id === 'moon') continue; // la Luna tiene su propio test (órbita inclinada 22°)
+    const days = (after[i].simMs - before[i].simMs) / 86400000;
+    const dLon = ((lon(after[i].rel) - lon(before[i].rel) + 540) % 360) - 180;
+    const expected = 360 / defs[id].periodDays; // °/día
+    expect(days, id).toBeGreaterThan(0.05);
+    expect(dLon / days / expected, `velocidad de ${id}`).toBeGreaterThan(0.96);
+    expect(dLon / days / expected, `velocidad de ${id}`).toBeLessThan(1.04);
+    expect(Math.hypot(...after[i].rel), `distancia de ${id}`).toBeCloseTo(defs[id].distance, 2);
+    expect(after[i].nearSideDot, `cara de ${id}`).toBeGreaterThan(0.999);
+    checked++;
+  }
+  expect(checked).toBe(5); // Ío, Europa, Ganímedes, Calisto, Titán
 });
 
 test('Sistema Solar: se puede elegir un astro con el teclado', async ({ page }) => {
