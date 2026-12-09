@@ -89,11 +89,42 @@ test('Sistema Solar: controles de tiempo (tiempo real, saltar a fecha, sincroniz
 
   await page.selectOption('.controller:has-text("Velocidad del tiempo") select', { label: '1 año por segundo' });
   await expect(date).toContainText('1 año por segundo');
-  await page.click('.controller:has-text("Ir al perihelio del cometa") button');
-  await expect(date).toContainText('2061');
   await page.locator('.controller:has-text("Pausa") input').check(); // congela el avance para comprobar la sincronización
   await page.click('.controller:has-text("Ir a la fecha y hora actuales") button');
   await expect(date).toContainText(year);
+});
+
+test('Sistema Solar: la Luna orbita la Tierra con su periodo, sentido, fase y cara correctos', async ({ page }) => {
+  await page.goto('/#/solar');
+  await skipLoader(page);
+  const measure = () => page.evaluate(() => window.__stellar.moonMeasure());
+  const lon = (v) => (Math.atan2(-v[2], v[0]) * 180) / Math.PI; // longitud eclíptica (antihoraria desde +y)
+
+  await page.selectOption('.controller:has-text("Velocidad del tiempo") select', { label: '1 día por segundo' });
+  const a = await measure();
+  await page.waitForTimeout(2500);
+  const b = await measure();
+  const days = (b.simMs - a.simMs) / 86400000;
+  const dLon = ((lon(b.rel) - lon(a.rel) + 540) % 360) - 180;
+  expect(days).toBeGreaterThan(0.2);
+  expect(dLon / days).toBeGreaterThan(12.0); // ≈ +13,18°/día (prograda = antihoraria); la inclinación de 22° lo modula entre 12,2 y 14,2
+  expect(dLon / days).toBeLessThan(14.5);
+  expect(Math.hypot(...b.rel)).toBeCloseTo(2.4, 2); // distancia constante
+  expect(b.nearSideDot).toBeGreaterThan(0.999); // siempre muestra la misma cara a la Tierra
+
+  // Fases en fechas reales (elongación: 0° nueva, 90° creciente, 180° llena, 270° menguante)
+  await page.locator('.controller:has-text("Pausa") input').check();
+  const elong = async (date) => {
+    const input = page.locator('.controller:has-text("Ir a la fecha") input');
+    await input.fill(date);
+    await input.press('Enter');
+    await page.waitForTimeout(250);
+    const m = await measure();
+    return (((lon(m.rel) - lon(m.sunDir)) % 360) + 360) % 360;
+  };
+  const near = (x, target, tol) => Math.abs(((x - target + 540) % 360) - 180) < tol;
+  expect(near(await elong('2026-12-09 23:52'), 0, 20)).toBe(true); // luna nueva
+  expect(near(await elong('2026-12-24 01:28'), 180, 20)).toBe(true); // luna llena
 });
 
 test('Sistema Solar: se puede elegir un astro con el teclado', async ({ page }) => {

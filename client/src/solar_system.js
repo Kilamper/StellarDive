@@ -735,7 +735,7 @@ export function mount(container, { restore } = {}) {
       for (const m of b.moons) {
         m.angle -= visualRate(TWO_PI / (m.def.periodDays * 86400), simSecPerSec, 4) * dt;
         m.mesh.position.set(Math.cos(m.angle) * m.def.distance, 0, Math.sin(m.angle) * m.def.distance);
-        m.mesh.rotation.y = -m.angle;
+        m.mesh.rotation.y = Math.PI - m.angle; // rotación síncrona: el meridiano 0 mira siempre al planeta
       }
     }
 
@@ -850,18 +850,6 @@ export function mount(container, { restore } = {}) {
     )
     .name(t('solar.gui.realTime'));
   fTime
-    .add(
-      {
-        perihelion: () => {
-          syncToDate(nextCometPerihelion(simMs));
-          refreshGui();
-          announce(t('solar.cometPerihelion'));
-        },
-      },
-      'perihelion'
-    )
-    .name(t('solar.gui.cometPerihelion'));
-  fTime
     .add(state, 'dateText')
     .name(t('solar.gui.goToDate'))
     .onFinishChange((v) => {
@@ -937,6 +925,23 @@ export function mount(container, { restore } = {}) {
     infoPanel.hidden = true;
   }
   updateOrbits();
+
+  // Solo en desarrollo (Vite lo elimina del build): permite medir órbitas en los tests e2e
+  if (import.meta.env?.DEV) {
+    window.__stellar = {
+      moonMeasure() {
+        scene.updateMatrixWorld(true);
+        const moon = earthBody.moons[0].mesh;
+        const earth = earthBody.mesh;
+        const mp = moon.getWorldPosition(new THREE.Vector3());
+        const ep = earth.getWorldPosition(new THREE.Vector3());
+        const toEarth = ep.clone().sub(mp).normalize();
+        const face = moon.localToWorld(new THREE.Vector3(1, 0, 0)).sub(mp).normalize(); // meridiano 0 de la Luna
+        const sunDir = ep.clone().negate().normalize(); // Tierra → Sol
+        return { rel: mp.sub(ep).toArray(), nearSideDot: face.dot(toEarth), sunDir: sunDir.toArray(), simMs, moonAngle: earthBody.moons[0].angle, rate: state.rate };
+      },
+    };
+  }
 
   const loader = showLoadingScreen(container, manager);
   startAmbient();

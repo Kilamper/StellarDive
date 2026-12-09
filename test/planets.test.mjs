@@ -159,3 +159,22 @@ test('nextCometPerihelion: el siguiente perihelio del Halley es en 2061 y es pos
   assert.ok(Math.abs(cometMeanAnomaly(next)) % (2 * Math.PI) < 1e-6 || Math.abs((cometMeanAnomaly(next) % (2 * Math.PI)) - 2 * Math.PI) < 1e-6);
   assert.ok(nextCometPerihelion(next - 1) === next);
 });
+
+test('los periodos orbitales de las lunas son los reales (y distintos del de su planeta)', () => {
+  const expected = { moon: 27.32, io: 1.77, europa: 3.55, ganymede: 7.15, callisto: 16.69, titan: 15.95 };
+  const planetPeriods = { earth: 365.256, jupiter: 4332.59, saturn: 10759.22 };
+  for (const p of PLANETS) {
+    if (planetPeriods[p.id]) assert.ok(Math.abs(p.periodDays - planetPeriods[p.id]) < 1e-6, `periodo de ${p.id}`);
+    for (const m of p.moons ?? []) {
+      assert.ok(Math.abs(m.periodDays - expected[m.id]) < 1e-6, `periodo de ${m.id}: ${m.periodDays}`);
+      assert.ok(m.periodDays < p.periodDays / 10, `${m.id} debe orbitar mucho más rápido que su planeta`);
+    }
+  }
+});
+
+test('el movimiento de la Luna por día es ≈13,2° y mayor que el de la Tierra (≈1°)', () => {
+  const earth = PLANETS.find((p) => p.id === 'earth');
+  const moon = earth.moons[0];
+  assert.ok(Math.abs(360 / moon.periodDays - 13.18) < 0.05);
+  assert.ok(Math.abs(360 / earth.periodDays - 0.9856) < 0.001);
+});
