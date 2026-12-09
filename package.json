@@ -1,28 +1,32 @@
 {
-  "//1": "describes your app and its dependencies",
-  "//2": "https://docs.npmjs.com/files/package.json",
-  "//3": "updating this file will download and update your packages",
-  "name": "my-gomix-app",
-  "version": "0.0.1",
-  "description": "What am I about?",
+  "name": "stellardive",
+  "version": "1.0.0",
+  "description": "Simulador 3D interactivo del Sistema Solar y de sistemas estelares personalizados con Three.js",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "dev": "vite",
+    "build": "vite build",
+    "start": "node server.js",
+    "test": "node --test \"test/*.test.*js\"",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
-    "express": "^4.21.0",
-    "three-plain-animator": "^1.1.2"
+    "compression": "^1.7.4",
+    "express": "^4.21.0"
   },
   "engines": {
-    "node": "16.x"
-  },
-  "repository": {
-    "url": "https://gomix.com/#!/project/welcome-project"
+    "node": ">=22.7"
   },
   "license": "MIT",
   "keywords": [
-    "node",
-    "gomix",
-    "express"
-  ]
+    "three.js",
+    "solar-system",
+    "webgl",
+    "space"
+  ],
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "three": "0.152.1",
+    "vite": "^8.4.2"
+  }
 }

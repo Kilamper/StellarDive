@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="StellarDive: explora el Sistema Solar en 3D o crea tu propio sistema estelar con Three.js.">
+  <meta name="theme-color" content="#02030a">
+  <title>StellarDive</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='14' fill='%23ffb347'/%3E%3Cellipse cx='32' cy='32' rx='28' ry='10' fill='none' stroke='%2395e0fe' stroke-width='3' transform='rotate(-25 32 32)'/%3E%3C/svg%3E">
+</head>
+<body>
+  <noscript><p class="noscript">StellarDive necesita JavaScript y WebGL para funcionar.</p></noscript>
+
+  <main id="menu" class="menu">
+    <div class="menu-orbit" aria-hidden="true"><i></i><i></i><i></i></div>
+    <header class="menu-head">
+      <h1 class="menu-title">Stellar<span>Dive</span></h1>
+      <p class="menu-sub" data-i18n="menu.sub"></p>
+    </header>
+    <nav class="menu-cards" data-i18n-aria="menu.modes">
+      <a class="card card-solar" href="#/solar">
+        <span class="card-kicker" data-i18n="menu.solar.kicker"></span>
+        <span class="card-title" data-i18n="menu.solar.title"></span>
+        <span class="card-text" data-i18n="menu.solar.text"></span>
+        <span class="card-cta" data-i18n="menu.solar.cta"></span>
+      </a>
+      <a class="card card-interactive" href="#/interactive">
+        <span class="card-kicker" data-i18n="menu.inter.kicker"></span>
+        <span class="card-title" data-i18n="menu.inter.title"></span>
+        <span class="card-text" data-i18n="menu.inter.text"></span>
+        <span class="card-cta" data-i18n="menu.inter.cta"></span>
+      </a>
+    </nav>
+    <footer class="menu-foot" data-i18n="menu.foot"></footer>
+  </main>
+
+  <section id="app" class="app" hidden>
+    <div id="stage" class="stage"></div>
+    <div class="hud">
+      <a class="btn btn-ghost hud-back" href="#/" data-i18n="hud.back" data-i18n-aria="hud.backAria"></a>
+      <h2 class="hud-title" id="hudTitle"></h2>
+      <p class="hud-hint" id="hudHint"></p>
+    </div>
+    <p class="error" id="error" hidden role="alert"></p>
+  </section>
+
+  <div class="settings" role="toolbar" data-i18n-aria="settings.label">
+    <button type="button" class="btn btn-ghost btn-icon" id="setLang"></button>
+    <button type="button" class="btn btn-ghost btn-icon" id="setSound" aria-pressed="true" data-i18n-aria="settings.sound" data-i18n-title="settings.sound">♪</button>
+    <button type="button" class="btn btn-ghost btn-icon" id="setContrast" aria-pressed="false" data-i18n-aria="settings.contrast" data-i18n-title="settings.contrast">◐</button>
+    <button type="button" class="btn btn-ghost btn-icon" id="setLow" aria-pressed="false" data-i18n-aria="settings.lowPower" data-i18n-title="settings.lowPower">⚡</button>
+  </div>
+  <div class="sr-only" id="live" aria-live="polite" role="status"></div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
