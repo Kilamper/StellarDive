@@ -103,6 +103,12 @@ export function meanAnomaly(def, ms) {
   return (def.L0 - def.varpi) * DEG + ((Math.PI * 2) / def.periodDays) * daysSinceJ2000(ms);
 }
 
+/** Instante (ms) del primer perihelio del cometa posterior a `ms`. */
+export function nextCometPerihelion(ms) {
+  const periodMs = COMET.periodDays * DAY_MS;
+  return COMET.perihelionMs + Math.ceil((ms - COMET.perihelionMs) / periodMs) * periodMs;
+}
+
 /** Anomalía media (rad) del cometa respecto a su último perihelio. */
 export function cometMeanAnomaly(ms) {
   return ((Math.PI * 2) / COMET.periodDays) * ((ms - COMET.perihelionMs) / DAY_MS);

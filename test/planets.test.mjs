@@ -3,7 +3,7 @@ import assert from 'node:assert';
 import fs from 'node:fs';
 import {
   PLANETS, COMET, ASTEROID_BELT, KUIPER_BELT, REAL_AU, SUN, TIME_RATES, J2000_MS, DAY_MS,
-  orbitPosition, orbitPoints, solveKepler, realScale, meanAnomaly, cometMeanAnomaly, visualRate, earthSpinPhase, moonPhaseFraction, parseUtcDate,
+  orbitPosition, orbitPoints, solveKepler, realScale, meanAnomaly, cometMeanAnomaly, nextCometPerihelion, visualRate, earthSpinPhase, moonPhaseFraction, parseUtcDate,
 } from '../client/src/planets_data.js';
 import { solar_system_textures, interactive_system_textures } from '../client/src/textures.js';
 import { PROCEDURAL_KEYS } from '../client/src/procedural.js';
@@ -150,4 +150,12 @@ test('parseUtcDate: formatos válidos, hora opcional y rechazo de fechas imposib
   assert.strictEqual(parseUtcDate('2026-12-09 13:45'), Date.UTC(2026, 11, 9, 13, 45));
   assert.strictEqual(parseUtcDate(' 2026-12-09T01:02 '), Date.UTC(2026, 11, 9, 1, 2));
   for (const bad of ['', 'hola', '2026-02-30', '2026-13-01', '1700-01-01', '2300-01-01', '09/12/2026']) assert.strictEqual(parseUtcDate(bad), null, bad);
+});
+
+test('nextCometPerihelion: el siguiente perihelio del Halley es en 2061 y es posterior a la fecha dada', () => {
+  const next = nextCometPerihelion(Date.UTC(2026, 11, 9));
+  const y = new Date(next).getUTCFullYear();
+  assert.strictEqual(y, 2061);
+  assert.ok(Math.abs(cometMeanAnomaly(next)) % (2 * Math.PI) < 1e-6 || Math.abs((cometMeanAnomaly(next) % (2 * Math.PI)) - 2 * Math.PI) < 1e-6);
+  assert.ok(nextCometPerihelion(next - 1) === next);
 });

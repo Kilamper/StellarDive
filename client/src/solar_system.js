@@ -5,7 +5,7 @@ import { showLoadingScreen } from './loading_screen.js';
 import { solar_system_textures as TEX } from './textures.js';
 import {
   SUN, PLANETS, COMET, ASTEROID_BELT, KUIPER_BELT, REAL_AU, TIME_RATES, DAY_MS,
-  solveKepler, orbitPosition, orbitPoints, realScale, meanAnomaly, cometMeanAnomaly, visualRate, earthSpinPhase, moonPhaseFraction, parseUtcDate,
+  solveKepler, orbitPosition, orbitPoints, realScale, meanAnomaly, cometMeanAnomaly, nextCometPerihelion, visualRate, earthSpinPhase, moonPhaseFraction, parseUtcDate,
 } from './planets_data.js';
 import { proceduralTexture, disposeProceduralTextures, makeRingTexture } from './procedural.js';
 import { makeOccUniform, OCC_GLSL, patchPhongOcclusion, updateOccluders } from './eclipse.js';
@@ -533,6 +533,7 @@ export function mount(container, { restore } = {}) {
   infoPanel.setAttribute('aria-label', t('solar.gui.info'));
   container.appendChild(infoPanel);
 
+  const dateOnly = new Intl.DateTimeFormat(settings.lang, { dateStyle: 'medium', timeZone: 'UTC' });
   const nf = (n, d = 0) => n.toLocaleString(settings.lang, { maximumFractionDigits: d });
   function periodText(days) {
     return days >= 730 ? t('info.years', { n: nf(days / 365.25, 1) }) : t('info.days', { n: nf(days, 1) });
@@ -552,6 +553,7 @@ export function mount(container, { restore } = {}) {
           [t('info.diameter'), t('info.km', { n: nf(COMET.nucleusKm) })],
           [t('info.distance'), t('info.au', { n: nf(COMET.au, 1) })],
           [t('info.period'), periodText(COMET.periodDays)],
+          [t('info.nextPerihelion'), dateOnly.format(new Date(nextCometPerihelion(simMs)))],
         ],
       };
     }
@@ -847,6 +849,18 @@ export function mount(container, { restore } = {}) {
       'real'
     )
     .name(t('solar.gui.realTime'));
+  fTime
+    .add(
+      {
+        perihelion: () => {
+          syncToDate(nextCometPerihelion(simMs));
+          refreshGui();
+          announce(t('solar.cometPerihelion'));
+        },
+      },
+      'perihelion'
+    )
+    .name(t('solar.gui.cometPerihelion'));
   fTime
     .add(state, 'dateText')
     .name(t('solar.gui.goToDate'))

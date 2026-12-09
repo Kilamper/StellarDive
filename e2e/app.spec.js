@@ -89,6 +89,8 @@ test('Sistema Solar: controles de tiempo (tiempo real, saltar a fecha, sincroniz
 
   await page.selectOption('.controller:has-text("Velocidad del tiempo") select', { label: '1 año por segundo' });
   await expect(date).toContainText('1 año por segundo');
+  await page.click('.controller:has-text("Ir al perihelio del cometa") button');
+  await expect(date).toContainText('2061');
   await page.locator('.controller:has-text("Pausa") input').check(); // congela el avance para comprobar la sincronización
   await page.click('.controller:has-text("Ir a la fecha y hora actuales") button');
   await expect(date).toContainText(year);
